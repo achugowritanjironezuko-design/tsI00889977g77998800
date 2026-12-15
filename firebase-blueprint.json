@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "SyncedTrack": {
+      "title": "SyncedTrack",
+      "description": "A synchronized Meld Audio track record representing liked songs, uploaded audio files, offline downloaded songs, or saved stream tracks.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "uriKey": {
+          "type": "string",
+          "description": "Canonical track content URI or stream URI."
+        },
+        "trackId": {
+          "type": "integer",
+          "description": "Deterministic local numeric track ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Track artist."
+        },
+        "album": {
+          "type": "string",
+          "description": "Album title."
+        },
+        "albumArtUrl": {
+          "type": "string",
+          "description": "Optional remote artwork URL."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Audio MIME type."
+        },
+        "formatLabel": {
+          "type": "string",
+          "description": "Format badge such as FLAC, WAV, AAC 320K, MP3."
+        },
+        "sampleRateHz": {
+          "type": "integer",
+          "description": "Sample rate in Hz."
+        },
+        "bitDepth": {
+          "type": "integer",
+          "description": "Bit depth in bits."
+        },
+        "bitrateKbps": {
+          "type": "integer",
+          "description": "Audio bitrate in kbps."
+        },
+        "channels": {
+          "type": "integer",
+          "description": "Number of audio channels."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Track duration in milliseconds."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["LOCAL", "UPLOADED", "DOWNLOADED", "STREAM"],
+          "description": "Origin classification of the track."
+        },
+        "streamSourceLabel": {
+          "type": "string",
+          "description": "Optional streaming source badge."
+        },
+        "liked": {
+          "type": "boolean",
+          "description": "Whether the track is in Liked Songs."
+        },
+        "downloaded": {
+          "type": "boolean",
+          "description": "Whether the track has been downloaded offline."
+        },
+        "uploaded": {
+          "type": "boolean",
+          "description": "Whether the track was uploaded/imported by the user."
+        },
+        "remoteStream": {
+          "type": "boolean",
+          "description": "Whether the source originated from a remote streaming catalog."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "uriKey",
+        "trackId",
+        "title",
+        "artist",
+        "album",
+        "mimeType",
+        "formatLabel",
+        "sampleRateHz",
+        "bitDepth",
+        "bitrateKbps",
+        "channels",
+        "durationMs",
+        "fileSizeBytes",
+        "sourceType",
+        "liked",
+        "downloaded",
+        "uploaded",
+        "remoteStream",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedAlbum": {
+      "title": "SyncedAlbum",
+      "description": "A saved album entry synchronized with Meld Audio library.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Album title."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Album artist."
+        },
+        "artUrl": {
+          "type": "string",
+          "description": "Optional remote album artwork URL."
+        },
+        "trackCount": {
+          "type": "integer",
+          "description": "Number of tracks in album."
+        },
+        "totalDurationMs": {
+          "type": "integer",
+          "description": "Total album duration in milliseconds."
+        },
+        "hiRes": {
+          "type": "boolean",
+          "description": "Whether the album includes hi-res tracks."
+        },
+        "saved": {
+          "type": "boolean",
+          "description": "Whether the album is explicitly saved to library."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "artist",
+        "trackCount",
+        "totalDurationMs",
+        "hiRes",
+        "saved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SyncedPlaylist": {
+      "title": "SyncedPlaylist",
+      "description": "A user playlist synchronized across devices.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Playlist name."
+        },
+        "trackKeys": {
+          "type": "array",
+          "description": "Ordered list of URI keys in this playlist (max 500)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "name", "trackKeys", "createdAt", "updatedAt"]
+    },
+    "SyncedEqPreset": {
+      "title": "SyncedEqPreset",
+      "description": "A custom 30-band EQ preset synchronized for the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Preset name."
+        },
+        "preampDb": {
+          "type": "number",
+          "description": "Preamp gain in dB."
+        },
+        "bassBoostStrength": {
+          "type": "integer",
+          "description": "Bass boost strength 0..1000."
+        },
+        "bandsDb": {
+          "type": "array",
+          "description": "30-band 1/3-octave EQ gain array."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "preampDb",
+        "bassBoostStrength",
+        "bandsDb",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/library_tracks/{trackKey}": {
+      "schema": {
+        "$ref": "#/entities/SyncedTrack"
+      },
+      "description": "Per-user synced Meld Audio tracks covering liked songs, uploaded files, downloaded tracks, and saved streams."
+    },
+    "/users/{userId}/saved_albums/{albumKey}": {
+      "schema": {
+        "$ref": "#/entities/SyncedAlbum"
+      },
+      "description": "Per-user synced Meld Audio albums."
+    },
+    "/users/{userId}/playlists/{playlistKey}": {
+      "schema": {
+        "$ref": "#/entities/SyncedPlaylist"
+      },
+      "description": "Per-user synced playlists and ordered track references."
+    },
+    "/users/{userId}/eq_presets/{presetKey}": {
+      "schema": {
+        "$ref": "#/entities/SyncedEqPreset"
+      },
+      "description": "Per-user synced custom EQ presets."
+    }
+  }
+}

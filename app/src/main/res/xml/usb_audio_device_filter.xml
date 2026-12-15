@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match USB Audio Class (UAC1 / UAC2 / UAC3) DACs and Interfaces -->
+    <usb-device class="1" />
+    <!-- Match composite UAC 2.0 DACs using Interface Association Descriptor (EF/02/01) -->
+    <usb-device class="239" subclass="2" protocol="1" />
+</resources>

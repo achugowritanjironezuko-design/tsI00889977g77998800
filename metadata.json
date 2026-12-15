@@ -1,0 +1,6 @@
+{
+  "name": "USB Extension",
+  "description": "Companion USB DAC audio extension for Meld, Samsung Music, and all music apps with RootlessJamesDSP integration and bit-perfect routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

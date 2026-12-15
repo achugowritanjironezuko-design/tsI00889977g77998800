@@ -1,0 +1,210 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidSyncedTrack(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.uriKey is string && data.uriKey.size() >= 1 && data.uriKey.size() <= 1000 &&
+             data.trackId is int &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+             data.artist is string && data.artist.size() <= 200 &&
+             data.album is string && data.album.size() <= 200 &&
+             (!('albumArtUrl' in data) || (data.albumArtUrl is string && data.albumArtUrl.size() <= 1000)) &&
+             data.mimeType is string && data.mimeType.size() <= 100 &&
+             data.formatLabel is string && data.formatLabel.size() <= 40 &&
+             data.sampleRateHz is int && data.sampleRateHz >= 0 && data.sampleRateHz <= 1000000 &&
+             data.bitDepth is int && data.bitDepth >= 0 && data.bitDepth <= 64 &&
+             data.bitrateKbps is int && data.bitrateKbps >= 0 && data.bitrateKbps <= 50000 &&
+             data.channels is int && data.channels >= 0 && data.channels <= 32 &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 &&
+             data.sourceType in ['LOCAL', 'UPLOADED', 'DOWNLOADED', 'STREAM'] &&
+             (!('streamSourceLabel' in data) || (data.streamSourceLabel is string && data.streamSourceLabel.size() <= 80)) &&
+             data.liked is bool &&
+             data.downloaded is bool &&
+             data.uploaded is bool &&
+             data.remoteStream is bool;
+    }
+
+    function isValidSyncedAlbum(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+             data.artist is string && data.artist.size() <= 200 &&
+             (!('artUrl' in data) || (data.artUrl is string && data.artUrl.size() <= 1000)) &&
+             data.trackCount is int && data.trackCount >= 0 && data.trackCount <= 5000 &&
+             data.totalDurationMs is int && data.totalDurationMs >= 0 &&
+             data.hiRes is bool &&
+             data.saved is bool;
+    }
+
+    function isValidSyncedPlaylist(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+             data.trackKeys is list && data.trackKeys.size() <= 500 &&
+             (data.trackKeys.size() == 0 || data.trackKeys[0] is string);
+    }
+
+    function isValidSyncedEqPreset(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.preampDb is number && data.preampDb >= -15 && data.preampDb <= 15 &&
+             data.bassBoostStrength is int && data.bassBoostStrength >= 0 && data.bassBoostStrength <= 1000 &&
+             data.bandsDb is list && (data.bandsDb.size() == 10 || data.bandsDb.size() == 30) &&
+             data.bandsDb[0] is number;
+    }
+
+    match /users/{userId}/library_tracks/{trackKey} {
+      allow get: if isOwner(userId) && isValidId(trackKey);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(trackKey) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'uriKey', 'trackId', 'title', 'artist', 'album',
+                         'mimeType', 'formatLabel', 'sampleRateHz', 'bitDepth',
+                         'bitrateKbps', 'channels', 'durationMs', 'fileSizeBytes',
+                         'sourceType', 'liked', 'downloaded', 'uploaded', 'remoteStream',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'uriKey', 'trackId', 'title', 'artist', 'album',
+                         'albumArtUrl', 'mimeType', 'formatLabel', 'sampleRateHz', 'bitDepth',
+                         'bitrateKbps', 'channels', 'durationMs', 'fileSizeBytes',
+                         'sourceType', 'streamSourceLabel', 'liked', 'downloaded',
+                         'uploaded', 'remoteStream', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidSyncedTrack(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(trackKey) &&
+                       isValidSyncedTrack(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'uriKey', 'trackId', 'title', 'artist', 'album',
+                         'albumArtUrl', 'mimeType', 'formatLabel', 'sampleRateHz', 'bitDepth',
+                         'bitrateKbps', 'channels', 'durationMs', 'fileSizeBytes',
+                         'sourceType', 'streamSourceLabel', 'liked', 'downloaded',
+                         'uploaded', 'remoteStream', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(trackKey);
+    }
+
+    match /users/{userId}/saved_albums/{albumKey} {
+      allow get: if isOwner(userId) && isValidId(albumKey);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(albumKey) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'artist', 'trackCount',
+                         'totalDurationMs', 'hiRes', 'saved', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'artist', 'artUrl', 'trackCount',
+                         'totalDurationMs', 'hiRes', 'saved', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidSyncedAlbum(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(albumKey) &&
+                       isValidSyncedAlbum(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'artist', 'artUrl', 'trackCount',
+                         'totalDurationMs', 'hiRes', 'saved', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(albumKey);
+    }
+
+    match /users/{userId}/playlists/{playlistKey} {
+      allow get: if isOwner(userId) && isValidId(playlistKey);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(playlistKey) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'name', 'trackKeys', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'trackKeys', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidSyncedPlaylist(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(playlistKey) &&
+                       isValidSyncedPlaylist(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'trackKeys', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(playlistKey);
+    }
+
+    match /users/{userId}/eq_presets/{presetKey} {
+      allow get: if isOwner(userId) && isValidId(presetKey);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(presetKey) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'name', 'preampDb', 'bassBoostStrength',
+                         'bandsDb', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'preampDb', 'bassBoostStrength',
+                         'bandsDb', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidSyncedEqPreset(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(presetKey) &&
+                       isValidSyncedEqPreset(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'preampDb', 'bassBoostStrength', 'bandsDb', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(presetKey);
+    }
+  }
+}

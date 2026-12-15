@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">USB Extension</string>
+    <string name="notification_channel_name">USB Extension Playback</string>
+    <string name="usb_bridge_channel_name">USB Extension Background Bridge</string>
+    <string name="empty_library_title">Your USB Audio Library Awaits</string>
+    <string name="empty_library_subtitle">Scan your device MP3, MP4, FLAC, and story folders, pick audio files directly, or open Extensions to pair with Meld, Samsung Music, and RootlessJamesDSP.</string>
+</resources>
