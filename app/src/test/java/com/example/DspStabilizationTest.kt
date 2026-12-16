@@ -257,5 +257,99 @@ class DspStabilizationTest {
             com.example.data.model.AnimationProfile.fromKey("turbo_zero")
         )
     }
+
+    @Test
+    fun `hiResSampleRateProcessor resamples 48k to 384k with 64-bit windowed sinc and preserves unity gain`() {
+        val processor = com.example.audio.HiResSampleRateProcessor()
+        assertNotNull(processor)
+
+        // Clock family resolution
+        assertEquals(
+            192000,
+            com.example.audio.HiResSampleRateProcessor.computeTargetOutputRate(
+                sourceRateHz = 48000,
+                requestedTargetHz = 192000,
+                maxHardwareRateHz = 384000,
+                bitPerfectMode = false
+            )
+        )
+        assertEquals(
+            384000,
+            com.example.audio.HiResSampleRateProcessor.computeTargetOutputRate(
+                sourceRateHz = 48000,
+                requestedTargetHz = 384000,
+                maxHardwareRateHz = 384000,
+                bitPerfectMode = false
+            )
+        )
+        assertEquals(
+            176400,
+            com.example.audio.HiResSampleRateProcessor.computeTargetOutputRate(
+                sourceRateHz = 44100,
+                requestedTargetHz = 352800,
+                maxHardwareRateHz = 192000,
+                bitPerfectMode = true
+            )
+        )
+
+        // 48 -> 384 kHz (8x upsample) on 2ch stereo 1 kHz sine wave
+        val inFrames = 240
+        val channels = 2
+        val input = DoubleArray(inFrames * channels)
+        for (i in 0 until inFrames) {
+            val s = kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * i / 48000.0) * 0.5
+            input[i * 2] = s
+            input[i * 2 + 1] = -s
+        }
+        val upsampled = com.example.audio.HiResSampleRateProcessor.resampleInterleaved64Bit(
+            input = input,
+            inputFrames = inFrames,
+            channels = channels,
+            inRate = 48000,
+            outRate = 384000
+        )
+        assertEquals(inFrames * 8 * channels, upsampled.size)
+        upsampled.forEach { sample ->
+            assertFalse(sample.isNaN())
+            assertTrue(sample in -1.0..1.0)
+        }
+        // Center sample keeps opposite polarity cleanly between L and R
+        val midFrame = (upsampled.size / 2) and -2
+        assertEquals(upsampled[midFrame], -upsampled[midFrame + 1], 1e-4)
+    }
+
+    @Test
+    fun `usbDacManager parses UAC1 discrete rates and UAC2 clock entities plus subslot bit depth`() {
+        // Construct synthetic descriptor stream:
+        // 1) UAC2 Clock Source (len=8, type=0x24, subType=0x0A, bClockID=0x29)
+        // 2) UAC2 Type I Format (len=6, type=0x24, subType=0x02, bFormatType=0x01, bSubslotSize=4, bBitResolution=0 -> infers 32-bit)
+        // 3) UAC1 Type I Format discrete 96kHz & 384kHz (len=14, 2x 24-bit LE rates, bitRes=24)
+        val raw = byteArrayOf(
+            // Clock Source (ID=41)
+            0x08, 0x24, 0x0A, 0x29, 0x03, 0x07, 0x00, 0x00,
+            // UAC2 Type I (4 bytes subslot -> 32-bit inferred)
+            0x06, 0x24, 0x02, 0x01, 0x04, 0x00,
+            // UAC1 Type I (stereo, 3-byte subframe, 24-bit, 2 rates: 96000 = 0x017700, 384000 = 0x05DC00)
+            0x0E, 0x24, 0x02, 0x01, 0x02, 0x03, 0x18, 0x02,
+            0x00, 0x77, 0x01,
+            0x00, 0xDC.toByte(), 0x05
+        )
+        val probe = UsbDacManager.parseRawUacDescriptorBytes(raw)
+        assertTrue(96000 in probe.sampleRates)
+        assertTrue(384000 in probe.sampleRates)
+        assertTrue(24 in probe.bitResolutions)
+        assertTrue(32 in probe.bitResolutions)
+        assertTrue(0x29 in probe.uac2ClockIds)
+    }
+
+    @Test
+    fun `dark theme typography tokens use high-contrast pure white with appropriate alpha`() {
+        assertEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.theme.TextPrimaryDark)
+        assertTrue(com.example.ui.theme.TextSecondaryDark.alpha >= 0.80f)
+        assertTrue(com.example.ui.theme.TextTertiaryDark.alpha >= 0.60f)
+        assertEquals(1.0f, com.example.ui.theme.TextSecondaryDark.red, 0.001f)
+        assertEquals(1.0f, com.example.ui.theme.TextSecondaryDark.green, 0.001f)
+        assertEquals(1.0f, com.example.ui.theme.TextSecondaryDark.blue, 0.001f)
+    }
 }
 

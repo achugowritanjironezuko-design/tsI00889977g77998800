@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -260,6 +262,13 @@ class MainActivity : ComponentActivity() {
         DisplayRefreshRateHelper.applyMaxRefreshRate(this)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            DisplayRefreshRateHelper.applyMaxRefreshRate(this)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -273,11 +282,16 @@ private fun MeldAudioRoot(
     currentUser: FirebaseUser?
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val app = context.applicationContext as MeldAudioApp
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(hostView) {
+        DisplayRefreshRateHelper.applyViewHighRefreshRate(hostView, 120f)
+    }
 
     // Strictly gate Firestore sync repository & ViewModel behind authenticated UID
     if (currentUser != null) {
@@ -458,19 +472,28 @@ private fun MeldAudioRoot(
                 if (useRail) {
                     NavigationRail(
                         containerColor = if (ui.isLiquidGlass) {
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                            Color(0xFF0B111E).copy(alpha = if (ui.isDarkTheme) 0.72f else 0.80f)
                         } else {
                             MaterialTheme.colorScheme.surface
                         },
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxHeight()
                             .windowInsetsPadding(WindowInsets.safeDrawing)
                     ) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = ui.primaryAccent,
+                            selectedTextColor = ui.primaryAccent,
+                            indicatorColor = ui.primaryAccent.copy(alpha = 0.22f),
+                            unselectedIconColor = if (ui.isDarkTheme) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = if (ui.isDarkTheme) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         NAV_ITEMS.forEach { item ->
                             val selected = backStackEntry?.destination?.hasRoute(item.route::class) == true
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateToRoute(item.route) },
+                                colors = railColors,
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -690,7 +713,7 @@ private fun OsBottomNavigationDock(
     val dockShape = ui.dockShape
     val dockBg = when {
         ui.designStyle == UiDesignStyle.IOS_27 && ui.liquidGlassEffectsEnabled ->
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (ui.isDarkTheme) 0.56f else 0.72f)
+            if (ui.isDarkTheme) Color(0xFF0B111E).copy(alpha = 0.62f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
         ui.designStyle == UiDesignStyle.COLOR_OS && ui.liquidGlassEffectsEnabled ->
             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (ui.isDarkTheme) 0.72f else 0.84f)
         ui.designStyle == UiDesignStyle.OXYGEN_OS_17 ->
@@ -703,9 +726,9 @@ private fun OsBottomNavigationDock(
         when (ui.designStyle) {
             UiDesignStyle.IOS_27 -> Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (ui.isDarkTheme) 0.65f else 0.92f),
-                    ui.primaryAccent.copy(alpha = 0.48f),
-                    Color.White.copy(alpha = 0.25f)
+                    Color.White.copy(alpha = if (ui.isDarkTheme) 0.40f else 0.90f),
+                    Color.White.copy(alpha = if (ui.isDarkTheme) 0.08f else 0.25f),
+                    Color.White.copy(alpha = if (ui.isDarkTheme) 0.20f else 0.58f)
                 )
             )
             UiDesignStyle.COLOR_OS -> Brush.horizontalGradient(
@@ -740,7 +763,7 @@ private fun OsBottomNavigationDock(
             .padding(horizontal = hPad, vertical = 8.dp)
             .clip(dockShape)
             .border(
-                width = if (ui.designStyle == UiDesignStyle.IOS_27 && ui.liquidGlassEffectsEnabled) 1.25.dp else 1.dp,
+                width = if (ui.designStyle == UiDesignStyle.IOS_27 && ui.liquidGlassEffectsEnabled) 0.8.dp else 1.dp,
                 brush = dockBorderBrush,
                 shape = dockShape
             )
@@ -753,7 +776,8 @@ private fun OsBottomNavigationDock(
     Surface(
         shape = if (isFloatingDock) dockShape else RoundedCornerShape(0.dp),
         color = dockBg,
-        tonalElevation = if (isFloatingDock) 4.dp else 2.dp,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (ui.designStyle == UiDesignStyle.IOS_27) 0.dp else 3.dp,
         shadowElevation = 0.dp,
         modifier = dockModifier
     ) {
@@ -780,21 +804,23 @@ private fun OsBottomNavigationDock(
                 }
                 val itemBg = when {
                     !selected -> Color.Transparent
-                    ui.designStyle == UiDesignStyle.IOS_27 -> ui.primaryAccent.copy(alpha = 0.24f)
+                    ui.designStyle == UiDesignStyle.IOS_27 -> Color.White.copy(alpha = 0.14f)
                     ui.designStyle == UiDesignStyle.COLOR_OS -> AquamorphicTeal.copy(alpha = 0.20f)
                     ui.designStyle == UiDesignStyle.OXYGEN_OS_17 -> ui.primaryAccent.copy(alpha = 0.12f)
                     else -> ui.primaryAccent.copy(alpha = 0.16f)
                 }
                 val activeBorder = when {
                     selected && ui.designStyle == UiDesignStyle.IOS_27 && ui.liquidGlassEffectsEnabled ->
-                        Modifier.border(1.dp, Color.White.copy(alpha = 0.45f), activeShape)
+                        Modifier.border(0.75.dp, Color.White.copy(alpha = 0.34f), activeShape)
                     selected && ui.designStyle == UiDesignStyle.COLOR_OS ->
                         Modifier.border(1.dp, AquamorphicTeal.copy(alpha = 0.45f), activeShape)
                     else -> Modifier
                 }
                 val itemTint = when {
+                    selected && ui.designStyle == UiDesignStyle.IOS_27 -> Color.White
                     selected && ui.designStyle == UiDesignStyle.COLOR_OS -> AquamorphicTeal
                     selected -> ui.primaryAccent
+                    ui.isDarkTheme -> Color.White.copy(alpha = 0.80f)
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 val onClick = remember(item.route, onNavigate) { { onNavigate(item.route) } }

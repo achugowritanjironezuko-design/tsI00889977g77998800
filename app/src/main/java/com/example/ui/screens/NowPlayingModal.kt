@@ -43,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -51,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +81,7 @@ import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.OsEnvironmentBackdrop
 import com.example.ui.theme.PrecisionCyan
 import com.example.ui.theme.SignalGreen
+import com.example.ui.theme.meldFilterChipColors
 import com.example.ui.viewmodel.AudioTrackOption
 import com.example.ui.viewmodel.PlaybackUiState
 import java.util.Locale
@@ -156,6 +159,7 @@ fun NowPlayingModal(
         }
     }
 
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Box(modifier = Modifier.fillMaxSize()) {
         OsEnvironmentBackdrop(isThermalThrottled = false)
         Box(
@@ -193,7 +197,12 @@ fun NowPlayingModal(
                         .minimumInteractiveComponentSize()
                         .testTag("now_playing_close")
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Minimize player", modifier = Modifier.size(30.dp))
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Minimize player",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
 
                 SpecBadgePill(
@@ -212,7 +221,11 @@ fun NowPlayingModal(
                         .minimumInteractiveComponentSize()
                         .testTag("now_playing_queue_button")
                 ) {
-                    Icon(AppIcons.QueueMusic, contentDescription = "Queue")
+                    Icon(
+                        AppIcons.QueueMusic,
+                        contentDescription = "Queue",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
 
@@ -259,6 +272,7 @@ fun NowPlayingModal(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White,
                             modifier = Modifier.clickable(onClick = onToggleVisualQuality)
                         ) {
                             Text(
@@ -271,6 +285,7 @@ fun NowPlayingModal(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White,
                             modifier = Modifier.clickable(onClick = onToggleVideoZoomFill)
                         ) {
                             Row(
@@ -294,6 +309,7 @@ fun NowPlayingModal(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = Color.Black.copy(alpha = 0.65f),
+                            contentColor = Color.White,
                             modifier = Modifier.clickable(onClick = onToggleVideoMode)
                         ) {
                             Row(
@@ -344,6 +360,7 @@ fun NowPlayingModal(
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -481,6 +498,7 @@ fun NowPlayingModal(
                     Icon(
                         imageVector = AppIcons.Replay10,
                         contentDescription = "Rewind 10 seconds",
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -494,6 +512,7 @@ fun NowPlayingModal(
                     Icon(
                         imageVector = AppIcons.SkipPrevious,
                         contentDescription = "Previous",
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -523,6 +542,7 @@ fun NowPlayingModal(
                     Icon(
                         imageVector = AppIcons.SkipNext,
                         contentDescription = "Next",
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -536,6 +556,7 @@ fun NowPlayingModal(
                     Icon(
                         imageVector = AppIcons.Forward10,
                         contentDescription = "Forward 10 seconds",
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -652,6 +673,9 @@ fun NowPlayingModal(
     if (showSignalSheet) {
         AlertDialog(
             onDismissRequest = { showSignalSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             title = { Text("Live Audio Signal Path") },
             text = { SignalPathCard(signalPath = signalPath) },
             confirmButton = {
@@ -675,6 +699,9 @@ fun NowPlayingModal(
     if (showAudioTracksDialog) {
         AlertDialog(
             onDismissRequest = { showAudioTracksDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             title = { Text("Audio Stream Selector") },
             text = {
                 if (playback.availableAudioTracks.isEmpty()) {
@@ -693,6 +720,7 @@ fun NowPlayingModal(
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -743,6 +771,9 @@ fun NowPlayingModal(
     if (showQueueSheet) {
         AlertDialog(
             onDismissRequest = { showQueueSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             title = { Text("Playback Queue (${playback.queue.size})") },
             text = {
                 LazyColumn(
@@ -760,6 +791,7 @@ fun NowPlayingModal(
                         Surface(
                             shape = ui.innerShape,
                             color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -818,6 +850,9 @@ fun NowPlayingModal(
         var playlistName by remember { mutableStateOf("USB Extension Queue") }
         AlertDialog(
             onDismissRequest = { showSaveQueueDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             title = { Text("Save Queue as Playlist") },
             text = {
                 OutlinedTextField(
@@ -848,6 +883,9 @@ fun NowPlayingModal(
     if (showSleepDialog) {
         AlertDialog(
             onDismissRequest = { showSleepDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             title = { Text("Sleep Timer") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -855,6 +893,7 @@ fun NowPlayingModal(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -862,7 +901,12 @@ fun NowPlayingModal(
                                     showSleepDialog = false
                                 }
                         ) {
-                            Text(label, modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                label,
+                                modifier = Modifier.padding(14.dp),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -881,6 +925,9 @@ fun NowPlayingModal(
         }
         AlertDialog(
             onDismissRequest = { showSpeedDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurface,
             title = { Text("Playback Speed (0.25x – 4.0x)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -899,6 +946,7 @@ fun NowPlayingModal(
                         },
                         valueRange = 0.25f..4.0f
                     )
+                    val speedChipColors = meldFilterChipColors(PrecisionCyan)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -907,7 +955,8 @@ fun NowPlayingModal(
                             FilterChip(
                                 selected = kotlin.math.abs(safeSpeed - spd) < 0.03f,
                                 onClick = { onSetSpeed(spd) },
-                                label = { Text("${spd}x") }
+                                label = { Text("${spd}x") },
+                                colors = speedChipColors
                             )
                         }
                     }
@@ -917,6 +966,7 @@ fun NowPlayingModal(
                 TextButton(onClick = { showSpeedDialog = false }) { Text("Done") }
             }
         )
+    }
     }
 }
 

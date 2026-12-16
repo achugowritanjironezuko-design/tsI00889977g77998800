@@ -39,6 +39,14 @@ data class LiveDecodedFormat(
     val mimeType: String = ""
 )
 
+data class LiveHiResOutputState(
+    val outputSampleRateHz: Int = 0,
+    val outputBitDepthBits: Int = 0,
+    val isResampling: Boolean = false,
+    val isBypassed: Boolean = false,
+    val isActive: Boolean = false
+)
+
 class MeldAudioApp : Application(), ImageLoaderFactory {
 
     val database: AppDatabase by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -81,6 +89,7 @@ class MeldAudioApp : Application(), ImageLoaderFactory {
     }
 
     val liveDecodedFormat = MutableStateFlow(LiveDecodedFormat())
+    val liveHiResOutput = MutableStateFlow(LiveHiResOutputState())
     val playbackError = MutableStateFlow<String?>(null)
     val isThermalThrottled = MutableStateFlow(false)
     val isAutoRetryingStream = AtomicBoolean(false)

@@ -26,8 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,6 +63,8 @@ import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.OsCardSurface
 import com.example.ui.theme.PrecisionCyan
 import com.example.ui.theme.SignalGreen
+import com.example.ui.theme.TextSecondaryDark
+import com.example.ui.theme.meldFilterChipColors
 import kotlin.math.roundToInt
 
 /**
@@ -114,7 +116,7 @@ fun OsLiveEnvironmentCapsule(
     }
 
     val capsuleBg = when (activeStyle) {
-        UiDesignStyle.IOS_27 -> Color(0xFF060912).copy(alpha = if (ui.isDarkTheme) 0.88f else 0.90f)
+        UiDesignStyle.IOS_27 -> Color(0xFF04060B).copy(alpha = if (ui.isDarkTheme) 0.92f else 0.94f)
         UiDesignStyle.COLOR_OS -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f)
         UiDesignStyle.OXYGEN_OS_17 -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
         UiDesignStyle.ONE_UI_9 -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
@@ -131,9 +133,9 @@ fun OsLiveEnvironmentCapsule(
         when (activeStyle) {
             UiDesignStyle.IOS_27 -> Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = if (expanded) 0.72f else 0.52f),
-                    pillAccent.copy(alpha = 0.72f),
-                    Color.White.copy(alpha = 0.28f)
+                    Color.White.copy(alpha = if (expanded) 0.44f else 0.34f),
+                    Color.White.copy(alpha = 0.06f),
+                    Color.White.copy(alpha = 0.22f)
                 )
             )
             UiDesignStyle.COLOR_OS -> Brush.horizontalGradient(
@@ -187,13 +189,14 @@ fun OsLiveEnvironmentCapsule(
                 interactionSource = interaction,
                 shape = capsuleShape,
                 color = capsuleBg,
-                tonalElevation = if (ui.isLiquidGlass) 6.dp else 3.dp,
+                contentColor = capsuleContentColor,
+                tonalElevation = if (activeStyle == UiDesignStyle.IOS_27) 0.dp else 3.dp,
                 shadowElevation = 0.dp,
                 modifier = Modifier
                     .then(if (isDynamicIslandCompact) Modifier.widthIn(min = 240.dp, max = 380.dp) else Modifier.fillMaxWidth())
                     .pressBounce(interaction, ui.animationProfile)
                     .border(
-                        width = if (activeStyle == UiDesignStyle.IOS_27) 1.25.dp else 1.dp,
+                        width = if (activeStyle == UiDesignStyle.IOS_27) 0.8.dp else 1.dp,
                         brush = capsuleBorder,
                         shape = capsuleShape
                     )
@@ -258,14 +261,25 @@ fun OsLiveEnvironmentCapsule(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         if (activeStyle != UiDesignStyle.COLOR_OS) {
+                            val badgeBg = if (activeStyle == UiDesignStyle.IOS_27) {
+                                Color.White.copy(alpha = 0.10f)
+                            } else {
+                                ui.primaryAccent.copy(alpha = 0.20f)
+                            }
+                            val badgeStroke = if (activeStyle == UiDesignStyle.IOS_27) {
+                                Color.White.copy(alpha = 0.34f)
+                            } else {
+                                ui.primaryAccent.copy(alpha = 0.45f)
+                            }
                             Surface(
                                 onClick = onCycleStyle,
                                 shape = if (activeStyle == UiDesignStyle.OXYGEN_OS_17) RoundedCornerShape(8.dp) else CircleShape,
-                                color = ui.primaryAccent.copy(alpha = 0.22f),
+                                color = badgeBg,
+                                contentColor = if (activeStyle == UiDesignStyle.IOS_27) Color.White else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .border(
-                                        1.dp,
-                                        ui.primaryAccent.copy(alpha = 0.50f),
+                                        0.75.dp,
+                                        badgeStroke,
                                         if (activeStyle == UiDesignStyle.OXYGEN_OS_17) RoundedCornerShape(8.dp) else CircleShape
                                     )
                                     .testTag("quick_cycle_env_mode_button")
@@ -279,7 +293,7 @@ fun OsLiveEnvironmentCapsule(
                                         UiDesignStyle.STUDIO_OBSIDIAN -> "Studio"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (activeStyle == UiDesignStyle.IOS_27) LiquidCyan else ui.primaryAccent,
+                                    color = if (activeStyle == UiDesignStyle.IOS_27) Color.White else ui.primaryAccent,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
@@ -346,6 +360,7 @@ fun OsLiveEnvironmentCapsule(
                         bottomEnd = 20.dp
                     ),
                     color = AquamorphicTeal.copy(alpha = 0.22f),
+                    contentColor = AquamorphicTeal,
                     modifier = Modifier
                         .border(
                             1.dp,
@@ -391,6 +406,7 @@ private fun CapsuleActionChip(
         onClick = onClick,
         shape = CircleShape,
         color = bg,
+        contentColor = fg,
         modifier = Modifier
             .heightIn(min = 36.dp)
             .border(1.dp, accent.copy(alpha = if (selected) 0.7f else 0.32f), CircleShape)
@@ -578,10 +594,7 @@ fun OsNativeFeaturesPanel(
                                 selected = dacSettings.usbBufferPreset == preset,
                                 onClick = { onSetUsbBuffer(preset) },
                                 label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AquamorphicTeal.copy(alpha = 0.22f),
-                                    selectedLabelColor = AquamorphicTeal
-                                )
+                                colors = meldFilterChipColors(AquamorphicTeal)
                             )
                         }
                     }
@@ -597,10 +610,7 @@ fun OsNativeFeaturesPanel(
                                 selected = dacSettings.mediaVisualQuality == q,
                                 onClick = { onSetMediaVisualQuality(q) },
                                 label = { Text(q.badge, style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AquamorphicTeal.copy(alpha = 0.22f),
-                                    selectedLabelColor = AquamorphicTeal
-                                )
+                                colors = meldFilterChipColors(AquamorphicTeal)
                             )
                         }
                     }
@@ -692,19 +702,13 @@ fun OsNativeFeaturesPanel(
                             selected = dacSettings.usbBufferPreset == UsbBufferPreset.LOW_LATENCY,
                             onClick = { onSetUsbBuffer(UsbBufferPreset.LOW_LATENCY) },
                             label = { Text("16 ms Pro-Low", style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ui.primaryAccent.copy(alpha = 0.22f),
-                                selectedLabelColor = ui.primaryAccent
-                            )
+                            colors = meldFilterChipColors(ui.primaryAccent)
                         )
                         FilterChip(
                             selected = dacSettings.bitPerfectMode,
                             onClick = { onSetBitPerfect(!dacSettings.bitPerfectMode) },
                             label = { Text("Bit-Perfect Direct", style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SignalGreen.copy(alpha = 0.22f),
-                                selectedLabelColor = SignalGreen
-                            )
+                            colors = meldFilterChipColors(SignalGreen)
                         )
                     }
                 }
@@ -766,7 +770,10 @@ fun OsNativeFeaturesPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = onOpenSystemEffects) {
+                        TextButton(
+                            onClick = onOpenSystemEffects,
+                            colors = ButtonDefaults.textButtonColors(contentColor = ui.primaryAccent)
+                        ) {
                             Text("Open Effects")
                         }
                     }
@@ -791,55 +798,81 @@ private fun ControlCenterGlassTile(
 ) {
     val ui = LocalUiCustomization.current
     val tileShape = RoundedCornerShape(22.dp)
-    val bg = if (active) {
-        accent.copy(alpha = if (ui.isDarkTheme) 0.28f else 0.22f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (ui.isDarkTheme) 0.55f else 0.72f)
+    val bg = when {
+        ui.isDarkTheme && active -> Color.White.copy(alpha = 0.14f)
+        ui.isDarkTheme -> Color(0xFF0A101D).copy(alpha = 0.44f)
+        active -> accent.copy(alpha = 0.20f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
     }
-    val border = if (active) accent.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.25f)
+    val borderBrush = Brush.linearGradient(
+        colors = listOf(
+            if (active) Color.White.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.26f),
+            Color.White.copy(alpha = 0.06f),
+            if (active) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
+        )
+    )
+    val tileFg = if (ui.isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface
+    val tileSubFg = if (ui.isDarkTheme) TextSecondaryDark else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         onClick = onClick,
         shape = tileShape,
         color = bg,
+        contentColor = tileFg,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
-            .heightIn(min = 76.dp)
-            .border(1.dp, border, tileShape)
+            .heightIn(min = 78.dp)
+            .border(0.75.dp, borderBrush, tileShape)
             .testTag(tag)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(if (active) accent else MaterialTheme.colorScheme.outline)
+                        .background(
+                            if (active) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (active) Color.White else Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (active) accent else Color.White.copy(alpha = 0.28f)
+                        )
                 )
             }
-            Text(
-                title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tileFg,
+                    maxLines = 1
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tileSubFg,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -851,12 +884,15 @@ private fun FluxMetricTile(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val ui = LocalUiCustomization.current
     val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .background(
+                if (ui.isDarkTheme) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+            )
+            .border(1.dp, accent.copy(alpha = 0.48f), shape)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = accent)
@@ -865,7 +901,7 @@ private fun FluxMetricTile(
             value,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (ui.isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
     }

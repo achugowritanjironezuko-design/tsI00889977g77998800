@@ -20,12 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -60,9 +60,12 @@ import com.example.ui.theme.EmeraldMint
 import com.example.ui.theme.LiquidCyan
 import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.NeverSettleRed
+import com.example.ui.Lock120HzScrollEffect
 import com.example.ui.theme.OneUiSapphire
 import com.example.ui.theme.OsScreenHeader
 import com.example.ui.theme.SignalGreen
+import com.example.ui.theme.contrastOnColor
+import com.example.ui.theme.meldFilterChipColors
 import kotlin.math.roundToInt
 
 private val IconSquircleShape = RoundedCornerShape(percent = 36)
@@ -103,7 +106,10 @@ fun EngineSettingsScreen(
     onOpenSystemEffects: () -> Unit = {},
     bottomPadding: Dp
 ) {
+    val listState = rememberLazyListState()
+    Lock120HzScrollEffect(listState)
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPadding + 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
@@ -338,7 +344,8 @@ private fun EnvironmentStudioHeaderRow(
                 )
                 Text(
                     uiDesignStyle.label,
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     uiDesignStyle.subtitle,
@@ -406,7 +413,11 @@ private fun AccentColorPickerSection(
     onSelectAccent: (UiAccentColor) -> Unit
 ) {
     Column {
-        Text("Environment Theme Accent", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Environment Theme Accent",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Spacer(modifier = Modifier.height(6.dp))
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -449,7 +460,7 @@ private fun AccentColorPickerSection(
                             Icon(
                                 Icons.Rounded.Check,
                                 contentDescription = accent.label,
-                                tint = Color.Black,
+                                tint = contrastOnColor(swatchColor),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -467,12 +478,13 @@ private fun IconGeometryPickerSection(
     primaryAccent: Color,
     onSelectIconStyle: (UiIconStyle) -> Unit
 ) {
-    val chipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = primaryAccent.copy(alpha = 0.2f),
-        selectedLabelColor = primaryAccent
-    )
+    val chipColors = meldFilterChipColors(primaryAccent)
     Column {
-        Text("Icon Geometry & Glass Badge Style", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Icon Geometry & Glass Badge Style",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         Spacer(modifier = Modifier.height(6.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -513,10 +525,7 @@ private fun AnimationProfilePickerSection(
     primaryAccent: Color,
     onSelectProfile: (AnimationProfile) -> Unit
 ) {
-    val chipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = SignalGreen.copy(alpha = 0.2f),
-        selectedLabelColor = SignalGreen
-    )
+    val chipColors = meldFilterChipColors(SignalGreen)
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -526,7 +535,11 @@ private fun AnimationProfilePickerSection(
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Animation & Frame Engine", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Animation & Frame Engine",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
         FlowRow(
@@ -576,7 +589,11 @@ private fun LiveIconPreviewRow(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column {
-                Text("Live Icon & Motion Preview", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    "Live Icon & Motion Preview",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     "${uiIconStyle.label} • ${animationProfile.label}",
                     style = MaterialTheme.typography.bodySmall,
@@ -644,18 +661,24 @@ private fun PlaybackUsbEngineCard(
             )
 
             Column {
-                Text("USB Isochronous Buffer Size", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "USB Isochronous Buffer Size",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val bufChipColors = meldFilterChipColors()
                     UsbBufferPreset.entries.forEach { preset ->
                         val onClick = remember(preset, onSetUsbBuffer) { { onSetUsbBuffer(preset) } }
                         FilterChip(
                             selected = usbBufferPreset == preset,
                             onClick = onClick,
-                            label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = bufChipColors
                         )
                     }
                 }
@@ -687,7 +710,11 @@ private fun DisplayPerformanceCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text("Display Refresh Rate", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Display Refresh Rate",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Text(
                         "Locked to 120 Hz or your device panel's maximum supported refresh rate.",
                         style = MaterialTheme.typography.bodySmall,
@@ -700,7 +727,11 @@ private fun DisplayPerformanceCard(
                 )
             }
             Column {
-                Text("Image & Video Quality Cap", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Image & Video Quality Cap",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     "Hardware-accelerated 720p or 1080p target keeps scrolling & playback instant without lag.",
                     style = MaterialTheme.typography.bodySmall,
@@ -711,12 +742,14 @@ private fun DisplayPerformanceCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val visualChipColors = meldFilterChipColors()
                     MediaVisualQuality.entries.forEach { quality ->
                         val onClick = remember(quality, onSetMediaVisualQuality) { { onSetMediaVisualQuality(quality) } }
                         FilterChip(
                             selected = mediaVisualQuality == quality,
                             onClick = onClick,
-                            label = { Text(quality.label, style = MaterialTheme.typography.labelSmall) }
+                            label = { Text(quality.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = visualChipColors
                         )
                     }
                 }
@@ -770,7 +803,12 @@ private fun SettingToggleRow(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,

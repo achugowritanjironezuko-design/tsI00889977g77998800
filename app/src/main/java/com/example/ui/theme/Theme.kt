@@ -2,8 +2,13 @@ package com.example.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -16,9 +21,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.ColorUtils
 import com.example.data.model.AnimationProfile
 import com.example.data.model.UiAccentColor
 import com.example.data.model.UiDesignStyle
@@ -95,6 +102,9 @@ private fun resolveAccents(accentColor: UiAccentColor, darkTheme: Boolean): Pair
         UiAccentColor.EMERALD_SIGNAL -> if (darkTheme) EmeraldMint to PrecisionCyan else EmeraldMintDark to CyanDark
     }
 
+fun contrastOnColor(bg: Color): Color =
+    if (ColorUtils.calculateLuminance(bg.toArgb()) > 0.45) Color(0xFF060911) else Color.White
+
 private fun buildStyledColorScheme(
     designStyle: UiDesignStyle,
     accentColor: UiAccentColor,
@@ -109,20 +119,23 @@ private fun buildStyledColorScheme(
         else -> StudioViolet
     }
     return if (darkTheme) {
+        val onPrimary = contrastOnColor(primary)
+        val onSecondary = contrastOnColor(secondary)
+        val onTertiary = contrastOnColor(tertiary)
         when (designStyle) {
             UiDesignStyle.ONE_UI_9 -> darkColorScheme(
                 primary = primary,
-                onPrimary = OneUiDarkBg,
-                primaryContainer = primary.copy(alpha = 0.18f),
-                onPrimaryContainer = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.22f),
+                onPrimaryContainer = Color.White,
                 secondary = secondary,
-                onSecondary = OneUiDarkBg,
-                secondaryContainer = secondary.copy(alpha = 0.18f),
-                onSecondaryContainer = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondary.copy(alpha = 0.20f),
+                onSecondaryContainer = Color.White,
                 tertiary = tertiary,
-                onTertiary = OneUiDarkBg,
-                tertiaryContainer = tertiary.copy(alpha = 0.18f),
-                onTertiaryContainer = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiary.copy(alpha = 0.20f),
+                onTertiaryContainer = Color.White,
                 background = OneUiDarkBg,
                 onBackground = TextPrimaryDark,
                 surface = OneUiDarkSurface,
@@ -131,23 +144,23 @@ private fun buildStyledColorScheme(
                 onSurfaceVariant = TextSecondaryDark,
                 surfaceContainerHigh = OneUiDarkSurfaceHigh,
                 outline = OneUiDarkOutline,
-                outlineVariant = OneUiDarkOutline.copy(alpha = 0.58f),
+                outlineVariant = Color.White.copy(alpha = 0.18f),
                 error = SignalRed,
-                onError = OneUiDarkBg
+                onError = Color.White
             )
             UiDesignStyle.IOS_27 -> darkColorScheme(
                 primary = primary,
-                onPrimary = IosGlassDarkBg,
-                primaryContainer = primary.copy(alpha = 0.22f),
-                onPrimaryContainer = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.24f),
+                onPrimaryContainer = Color.White,
                 secondary = secondary,
-                onSecondary = IosGlassDarkBg,
-                secondaryContainer = secondary.copy(alpha = 0.2f),
-                onSecondaryContainer = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondary.copy(alpha = 0.22f),
+                onSecondaryContainer = Color.White,
                 tertiary = tertiary,
-                onTertiary = IosGlassDarkBg,
-                tertiaryContainer = tertiary.copy(alpha = 0.2f),
-                onTertiaryContainer = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiary.copy(alpha = 0.22f),
+                onTertiaryContainer = Color.White,
                 background = IosGlassDarkBg,
                 onBackground = TextPrimaryDark,
                 surface = IosGlassDarkSurface,
@@ -156,23 +169,23 @@ private fun buildStyledColorScheme(
                 onSurfaceVariant = TextSecondaryDark,
                 surfaceContainerHigh = IosGlassDarkSurfaceHigh,
                 outline = IosGlassDarkOutline,
-                outlineVariant = Color.White.copy(alpha = 0.16f),
+                outlineVariant = Color.White.copy(alpha = 0.20f),
                 error = SignalRed,
-                onError = IosGlassDarkBg
+                onError = Color.White
             )
             UiDesignStyle.COLOR_OS -> darkColorScheme(
                 primary = primary,
-                onPrimary = ColorOsDarkBg,
-                primaryContainer = primary.copy(alpha = 0.2f),
-                onPrimaryContainer = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.22f),
+                onPrimaryContainer = Color.White,
                 secondary = secondary,
-                onSecondary = ColorOsDarkBg,
-                secondaryContainer = secondary.copy(alpha = 0.18f),
-                onSecondaryContainer = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondary.copy(alpha = 0.20f),
+                onSecondaryContainer = Color.White,
                 tertiary = tertiary,
-                onTertiary = ColorOsDarkBg,
-                tertiaryContainer = tertiary.copy(alpha = 0.18f),
-                onTertiaryContainer = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiary.copy(alpha = 0.20f),
+                onTertiaryContainer = Color.White,
                 background = ColorOsDarkBg,
                 onBackground = TextPrimaryDark,
                 surface = ColorOsDarkSurface,
@@ -181,23 +194,23 @@ private fun buildStyledColorScheme(
                 onSurfaceVariant = TextSecondaryDark,
                 surfaceContainerHigh = ColorOsDarkSurfaceHigh,
                 outline = ColorOsDarkOutline,
-                outlineVariant = primary.copy(alpha = 0.24f),
+                outlineVariant = Color.White.copy(alpha = 0.18f),
                 error = SignalRed,
-                onError = ColorOsDarkBg
+                onError = Color.White
             )
             UiDesignStyle.OXYGEN_OS_17 -> darkColorScheme(
                 primary = primary,
-                onPrimary = OxygenDarkBg,
-                primaryContainer = primary.copy(alpha = 0.2f),
-                onPrimaryContainer = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.22f),
+                onPrimaryContainer = Color.White,
                 secondary = secondary,
-                onSecondary = OxygenDarkBg,
-                secondaryContainer = secondary.copy(alpha = 0.18f),
-                onSecondaryContainer = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondary.copy(alpha = 0.20f),
+                onSecondaryContainer = Color.White,
                 tertiary = tertiary,
-                onTertiary = OxygenDarkBg,
-                tertiaryContainer = tertiary.copy(alpha = 0.18f),
-                onTertiaryContainer = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiary.copy(alpha = 0.20f),
+                onTertiaryContainer = Color.White,
                 background = OxygenDarkBg,
                 onBackground = TextPrimaryDark,
                 surface = OxygenDarkSurface,
@@ -206,23 +219,23 @@ private fun buildStyledColorScheme(
                 onSurfaceVariant = TextSecondaryDark,
                 surfaceContainerHigh = OxygenDarkSurfaceHigh,
                 outline = OxygenDarkOutline,
-                outlineVariant = OxygenDarkOutline.copy(alpha = 0.65f),
+                outlineVariant = Color.White.copy(alpha = 0.18f),
                 error = SignalRed,
-                onError = OxygenDarkBg
+                onError = Color.White
             )
             UiDesignStyle.STUDIO_OBSIDIAN -> darkColorScheme(
                 primary = primary,
-                onPrimary = ObsidianBg,
-                primaryContainer = primary.copy(alpha = 0.18f),
-                onPrimaryContainer = primary,
+                onPrimary = onPrimary,
+                primaryContainer = primary.copy(alpha = 0.22f),
+                onPrimaryContainer = Color.White,
                 secondary = secondary,
-                onSecondary = ObsidianBg,
-                secondaryContainer = secondary.copy(alpha = 0.18f),
-                onSecondaryContainer = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondary.copy(alpha = 0.20f),
+                onSecondaryContainer = Color.White,
                 tertiary = tertiary,
-                onTertiary = ObsidianBg,
-                tertiaryContainer = tertiary.copy(alpha = 0.18f),
-                onTertiaryContainer = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiary.copy(alpha = 0.20f),
+                onTertiaryContainer = Color.White,
                 background = ObsidianBg,
                 onBackground = TextPrimaryDark,
                 surface = ObsidianSurface,
@@ -231,9 +244,9 @@ private fun buildStyledColorScheme(
                 onSurfaceVariant = TextSecondaryDark,
                 surfaceContainerHigh = ObsidianSurfaceHigh,
                 outline = ObsidianOutline,
-                outlineVariant = ObsidianOutline.copy(alpha = 0.55f),
+                outlineVariant = Color.White.copy(alpha = 0.18f),
                 error = SignalRed,
-                onError = ObsidianBg
+                onError = Color.White
             )
         }
     } else {
@@ -393,7 +406,22 @@ fun MeldAudioTheme(
     val colorScheme = remember(darkTheme, dynamicColor, uiDesignStyle, uiAccentColor, context) {
         when {
             dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                if (darkTheme) {
+                    val dyn = dynamicDarkColorScheme(context)
+                    dyn.copy(
+                        onPrimary = contrastOnColor(dyn.primary),
+                        onSecondary = contrastOnColor(dyn.secondary),
+                        onTertiary = contrastOnColor(dyn.tertiary),
+                        onPrimaryContainer = TextPrimaryDark,
+                        onSecondaryContainer = TextPrimaryDark,
+                        onTertiaryContainer = TextPrimaryDark,
+                        onBackground = TextPrimaryDark,
+                        onSurface = TextPrimaryDark,
+                        onSurfaceVariant = TextSecondaryDark
+                    )
+                } else {
+                    dynamicLightColorScheme(context)
+                }
             }
             else -> buildStyledColorScheme(uiDesignStyle, uiAccentColor, darkTheme)
         }
@@ -508,8 +536,37 @@ fun MeldAudioTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MeldTypography,
-            shapes = shapes,
-            content = content
-        )
+            shapes = shapes
+        ) {
+            CompositionLocalProvider(
+                LocalContentColor provides colorScheme.onSurface,
+                content = content
+            )
+        }
     }
 }
+
+@Composable
+fun meldFilterChipColors(
+    accentColor: Color = LocalUiCustomization.current.primaryAccent
+): SelectableChipColors {
+    val ui = LocalUiCustomization.current
+    return FilterChipDefaults.filterChipColors(
+        containerColor = if (ui.isDarkTheme) {
+            Color.White.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        },
+        labelColor = if (ui.isDarkTheme) TextPrimaryDark else MaterialTheme.colorScheme.onSurface,
+        iconColor = if (ui.isDarkTheme) TextSecondaryDark else MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = accentColor.copy(alpha = if (ui.isDarkTheme) 0.28f else 0.18f),
+        selectedLabelColor = if (ui.isDarkTheme) Color.White else accentColor,
+        selectedLeadingIconColor = if (ui.isDarkTheme) Color.White else accentColor
+    )
+}
+
+@Composable
+fun meldOutlinedButtonColors(): ButtonColors = ButtonDefaults.outlinedButtonColors(
+    contentColor = MaterialTheme.colorScheme.onSurface
+)
+

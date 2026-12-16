@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -58,9 +59,12 @@ import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.OsCardSurface
 import com.example.ui.theme.OsScreenHeader
+import com.example.ui.Lock120HzScrollEffect
 import com.example.ui.theme.PrecisionCyan
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.StudioViolet
+import com.example.ui.theme.contrastOnColor
+import com.example.ui.theme.meldOutlinedButtonColors
 
 @Composable
 fun ExtensionsScreen(
@@ -93,7 +97,10 @@ fun ExtensionsScreen(
     val oneUiViewingHeaderEnabled = dacSettings.oneUiViewingHeaderEnabled
     val allAppsUsbBridgeEnabled = dacSettings.allAppsUsbBridgeEnabled
 
+    val listState = rememberLazyListState()
+    Lock120HzScrollEffect(listState)
     LazyColumn(
+        state = listState,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
@@ -185,7 +192,11 @@ private fun ExtensionsHeader(
                     .minimumInteractiveComponentSize()
                     .testTag("refresh_extensions_button")
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh extensions")
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = "Refresh extensions",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     )
@@ -231,7 +242,11 @@ private fun AllAppsUsbBridgeCard(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
-                        Text("All-Apps USB DAC Bridge", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "All-Apps USB DAC Bridge",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             "Meld App • Samsung Music • All Players",
                             style = MaterialTheme.typography.bodySmall,
@@ -286,6 +301,7 @@ private fun AllAppsUsbBridgeCard(
 
             OutlinedButton(
                 onClick = onOpenUsbDacTab,
+                colors = meldOutlinedButtonColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -324,7 +340,11 @@ private fun RootlessJamesDspCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("RootlessJamesDSP", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "RootlessJamesDSP",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         SpecBadgePill(
                             text = if (rootlessState.isInstalled) {
                                 rootlessState.versionName?.let { "v$it" } ?: "INSTALLED"
@@ -371,8 +391,13 @@ private fun RootlessJamesDspCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (rootlessState.isInstalled) {
+                    val primaryBg = MaterialTheme.colorScheme.primary
                     Button(
                         onClick = onOpenRootlessJamesDsp,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = primaryBg,
+                            contentColor = contrastOnColor(primaryBg)
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -385,7 +410,10 @@ private fun RootlessJamesDspCard(
                 } else {
                     Button(
                         onClick = onDownloadRootlessJamesDsp,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioViolet),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioViolet,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -400,6 +428,7 @@ private fun RootlessJamesDspCard(
 
             OutlinedButton(
                 onClick = onOpenSystemEffects,
+                colors = meldOutlinedButtonColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -443,7 +472,8 @@ private fun ActiveAudioSessionCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "${session.usageLabel} • ${session.contentTypeLabel}",
-                    style = MaterialTheme.typography.titleSmall
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     session.summary,
@@ -482,6 +512,7 @@ private fun MusicAppExtensionCard(
                         text = appInfo.appName,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -503,6 +534,7 @@ private fun MusicAppExtensionCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = onLaunch,
+                    colors = meldOutlinedButtonColors(),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("launch_music_app_${appInfo.packageName}")

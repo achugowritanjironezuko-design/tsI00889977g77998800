@@ -24,11 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +53,7 @@ import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.PrecisionCyan
 import com.example.ui.theme.SignalGreen
+import com.example.ui.theme.meldOutlinedButtonColors
 
 @Composable
 fun AuthScreen(
@@ -60,6 +63,7 @@ fun AuthScreen(
     val ui = LocalUiCustomization.current
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -186,6 +190,7 @@ fun AuthScreen(
 
             OutlinedButton(
                 onClick = onContinueOffline,
+                colors = meldOutlinedButtonColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)
@@ -196,6 +201,7 @@ fun AuthScreen(
                 Text("Continue Offline (USB & Local Playback)")
             }
         }
+    }
     }
 }
 

@@ -186,7 +186,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var libraryScanJob: Job? = null
-    private var boundVideoTextureView: TextureView? = null
+    private var boundVideoTextureViewRef: java.lang.ref.WeakReference<TextureView>? = null
     private var lastSavedResumeAtMs: Long = 0L
     private val resumePositionsCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -553,8 +553,12 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
         }.distinctUntilChanged(),
         rootlessDspState,
         outputEndpoints,
-        combine(usbHardwareDevices, app.liveDecodedFormat) { u, d -> u to d }
-    ) { track, dac, rootless, endpoints, (usbDevices, decoded) ->
+        combine(
+            usbHardwareDevices,
+            app.liveDecodedFormat,
+            app.liveHiResOutput
+        ) { u, d, h -> Triple(u, d, h) }
+    ) { track, dac, rootless, endpoints, (usbDevices, decoded, hiResOut) ->
         val activeEndpoint = endpoints.firstOrNull { it.isSelected } ?: endpoints.firstOrNull()
         val anyClaimed = usbDevices.any { it.isExclusiveClaimed }
         val bypassDsp = dac.bitPerfectMode && dac.bypassDspInBitPerfect
@@ -565,6 +569,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
             ?: track?.bitDepth?.takeIf { it > 0 }
             ?: 16
         val negotiatedRate = when {
+            hiResOut.isActive && hiResOut.outputSampleRateHz > 0 -> hiResOut.outputSampleRateHz
             dac.bitPerfectMode && activeEndpoint != null && activeEndpoint.bitPerfectMixerRates.isNotEmpty() -> {
                 if (dac.targetSampleRate.hz > 0 && activeEndpoint.bitPerfectMixerRates.contains(dac.targetSampleRate.hz)) {
                     dac.targetSampleRate.hz
@@ -575,23 +580,33 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             dac.targetSampleRate.hz > 0 -> {
-                val maxSupported = activeEndpoint?.maxSupportedSampleRateHz ?: 192000
-                dac.targetSampleRate.hz.coerceAtMost(maxSupported)
+                dac.targetSampleRate.hz.coerceIn(48000, 384000)
             }
             else -> sourceRate
         }
-        val bitDepthLabel = if (dac.bitPerfectMode) {
-            "$sourceBits-bit Native"
+        val bitDepthLabel = when {
+            hiResOut.isActive && hiResOut.outputBitDepthBits > 0 -> when (hiResOut.outputBitDepthBits) {
+                33 -> "32-bit Float"
+                else -> "${hiResOut.outputBitDepthBits}-bit PCM"
+            }
+            dac.bitPerfectMode -> "$sourceBits-bit Native"
+            else -> dac.targetBitDepth.label
+        }
+
+        val rateKhzLabel = if (negotiatedRate % 1000 == 0) {
+            "${negotiatedRate / 1000} kHz"
         } else {
-            dac.targetBitDepth.label
+            String.format(Locale.US, "%.1f kHz", negotiatedRate / 1000.0)
         }
 
         val dspLabel = when {
-            bypassDsp -> "BYPASSED (Bit-Perfect USB Direct)"
+            bypassDsp && (!hiResOut.isActive || hiResOut.isBypassed) -> "BYPASSED (Bit-Perfect USB Direct)"
+            hiResOut.isActive && hiResOut.isResampling ->
+                "64-bit Windowed-Sinc FIR -> $rateKhzLabel ($bitDepthLabel)"
             rootless.isInstalled && rootless.activeAudioSessionId > 0 ->
                 "RootlessJamesDSP External Bridge (Session #${rootless.activeAudioSessionId})"
             rootless.isInstalled -> "RootlessJamesDSP External Bridge Ready"
-            else -> "System AudioEffects Bridge (Shared HAL)"
+            else -> "64-bit Hi-Res DSP + Shared Audio HAL"
         }
 
         SignalPathState(
@@ -604,7 +619,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "Media3 ExoPlayer (${track.formatLabel})"
             },
             dspStageLabel = dspLabel,
-            isDspBypassed = bypassDsp,
+            isDspBypassed = bypassDsp && (!hiResOut.isActive || hiResOut.isBypassed),
             activeTransport = when {
                 anyClaimed && dac.allAppsUsbBridgeEnabled -> "USB DAC Claimed + Shared System HAL"
                 anyClaimed -> "USB Host Exclusive Driver Lock"
@@ -1143,7 +1158,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun attachVideoTextureView(textureView: TextureView?) {
-        boundVideoTextureView = textureView
+        boundVideoTextureViewRef = textureView?.let { java.lang.ref.WeakReference(it) }
         withController { controller ->
             runCatching {
                 controller.setVideoTextureView(
@@ -1158,7 +1173,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
         _rawPlaybackState.value = _rawPlaybackState.value.copy(isVideoModeEnabled = next)
         withController { controller ->
             runCatching {
-                controller.setVideoTextureView(if (next) boundVideoTextureView else null)
+                controller.setVideoTextureView(if (next) boundVideoTextureViewRef?.get() else null)
             }
         }
     }
@@ -1549,7 +1564,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun attachControllerListeners(controller: MediaController) {
-        boundVideoTextureView?.let { tv ->
+        boundVideoTextureViewRef?.get()?.let { tv ->
             runCatching {
                 controller.setVideoTextureView(if (_rawPlaybackState.value.isVideoModeEnabled) tv else null)
             }
@@ -1817,7 +1832,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
         mediaController?.let { c ->
             runCatching { c.setVideoTextureView(null) }
         }
-        boundVideoTextureView = null
+        boundVideoTextureViewRef = null
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
         libraryScanJob?.cancel()

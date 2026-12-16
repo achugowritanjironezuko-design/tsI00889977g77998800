@@ -15,8 +15,9 @@ val StudioViolet = Color(0xFFA78BFA)
 val SignalGreen = Color(0xFF34D399)
 val SignalRed = Color(0xFFF87171)
 
-val TextPrimaryDark = Color(0xFFF3F5FA)
-val TextSecondaryDark = Color(0xFFD2DCF0)
+val TextPrimaryDark = Color(0xFFFFFFFF)
+val TextSecondaryDark = Color(0xD9FFFFFF)
+val TextTertiaryDark = Color(0xA6FFFFFF)
 
 // Warm Studio Parchment Light Theme
 val ParchmentBg = Color(0xFFF6F4EF)

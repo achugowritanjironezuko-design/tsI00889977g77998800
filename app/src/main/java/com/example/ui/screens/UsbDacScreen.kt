@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +64,7 @@ import com.example.data.model.TargetSampleRate
 import com.example.data.model.TestToneType
 import com.example.data.model.UiDesignStyle
 import com.example.data.model.UsbDacHardwareInfo
+import com.example.ui.Lock120HzScrollEffect
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalUiCustomization
@@ -73,6 +74,9 @@ import com.example.ui.theme.OsScreenHeader
 import com.example.ui.theme.PrecisionCyan
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.StudioViolet
+import com.example.ui.theme.contrastOnColor
+import com.example.ui.theme.meldFilterChipColors
+import com.example.ui.theme.meldOutlinedButtonColors
 import java.util.Locale
 
 private val ALL_KHZ_TIERS = listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000)
@@ -133,7 +137,10 @@ fun UsbDacScreen(
     val targetSampleRate = dacSettings.targetSampleRate
     val targetBitDepth = dacSettings.targetBitDepth
 
+    val listState = rememberLazyListState()
+    Lock120HzScrollEffect(listState)
     LazyColumn(
+        state = listState,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
@@ -330,6 +337,7 @@ private fun UsbHeroBanner(
                 onClick = onOpenMediaFile,
                 shape = CircleShape,
                 color = ObsidianBg.copy(alpha = 0.72f),
+                contentColor = Color.White,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .border(1.dp, PrecisionCyan.copy(alpha = 0.55f), CircleShape)
@@ -464,7 +472,11 @@ private fun UsbEmptyHardwareCard() {
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("No USB-C DAC Attached", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "No USB-C DAC Attached",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     "Plug in a USB Audio Class (UAC1/UAC2) dongle or desktop DAC to grant direct USB Host permission, inspect descriptor kHz rates, and claim exclusive access.",
                     style = MaterialTheme.typography.bodySmall,
@@ -552,7 +564,11 @@ private fun UsbSwitchSettingRow(
                 .weight(1f)
                 .padding(end = 12.dp)
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -574,14 +590,12 @@ private fun UsbSampleRateChips(
     supportedSampleRateSet: Set<Int>,
     onSetTargetSampleRate: (TargetSampleRate) -> Unit
 ) {
-    val chipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = PrecisionCyan.copy(alpha = 0.2f),
-        selectedLabelColor = PrecisionCyan
-    )
+    val chipColors = meldFilterChipColors(PrecisionCyan)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "Target Output Sample Rate (44.1 kHz – 384 kHz)",
-            style = MaterialTheme.typography.titleSmall
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -614,14 +628,12 @@ private fun UsbBitDepthChips(
     targetBitDepth: TargetBitDepth,
     onSetTargetBitDepth: (TargetBitDepth) -> Unit
 ) {
-    val chipColors = FilterChipDefaults.filterChipColors(
-        selectedContainerColor = AmberGold.copy(alpha = 0.2f),
-        selectedLabelColor = AmberGold
-    )
+    val chipColors = meldFilterChipColors(AmberGold)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = "Output Bit Depth & Float Pipeline",
-            style = MaterialTheme.typography.titleSmall
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -672,6 +684,7 @@ private fun DacCapabilityMatrixCard(
                 }
                 OutlinedButton(
                     onClick = onProbeAgain,
+                    colors = meldOutlinedButtonColors(),
                     modifier = Modifier.testTag("probe_khz_button")
                 ) {
                     Text("Probe kHz")
@@ -694,17 +707,20 @@ private fun DacCapabilityMatrixCard(
                     val bg = when {
                         bitPerfect -> SignalGreen.copy(alpha = 0.16f)
                         supported -> PrecisionCyan.copy(alpha = 0.15f)
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                        ui.isDarkTheme -> Color.White.copy(alpha = 0.08f)
+                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                     }
                     val border = when {
                         bitPerfect -> SignalGreen.copy(alpha = 0.65f)
                         supported -> PrecisionCyan.copy(alpha = 0.55f)
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        ui.isDarkTheme -> Color.White.copy(alpha = 0.24f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
                     }
                     val txtColor = when {
                         bitPerfect -> SignalGreen
                         supported -> PrecisionCyan
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        ui.isDarkTheme -> Color.White.copy(alpha = 0.72f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
                     }
                     Box(
                         modifier = Modifier
@@ -758,6 +774,7 @@ private fun EndpointCard(
                     Text(
                         text = endpoint.productName,
                         style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -808,7 +825,11 @@ private fun UsbHostHardwareCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(device.productName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        device.productName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Text(
                         "${device.manufacturerName} • VID ${device.vendorIdHex} PID ${device.productIdHex}",
                         style = MaterialTheme.typography.labelSmall,
@@ -845,8 +866,13 @@ private fun UsbHostHardwareCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!device.hasPermission) {
+                    val grantBg = MaterialTheme.colorScheme.primary
                     Button(
                         onClick = onRequestPermission,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = grantBg,
+                            contentColor = contrastOnColor(grantBg)
+                        ),
                         modifier = Modifier.weight(1f).height(48.dp)
                     ) {
                         Icon(AppIcons.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -854,10 +880,12 @@ private fun UsbHostHardwareCard(
                         Text("Grant USB Access")
                     }
                 } else {
+                    val claimBg = if (device.isExclusiveClaimed) SignalGreen else MaterialTheme.colorScheme.primary
                     Button(
                         onClick = onToggleExclusiveClaim,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (device.isExclusiveClaimed) SignalGreen else MaterialTheme.colorScheme.primary
+                            containerColor = claimBg,
+                            contentColor = contrastOnColor(claimBg)
                         ),
                         modifier = Modifier.weight(1f).height(48.dp)
                     ) {
@@ -890,6 +918,7 @@ private fun SignalLabCard(
     onSelectBitDepth: (Int) -> Unit,
     onTogglePlay: () -> Unit
 ) {
+    val ui = LocalUiCustomization.current
     OsCardSurface(accentColor = if (state.isPlaying) SignalGreen else AmberGold) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
@@ -900,7 +929,11 @@ private fun SignalLabCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(AppIcons.GraphicEq, contentDescription = null, tint = AmberGold)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("PCM Hardware Test Generator", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "PCM Hardware Test Generator",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
                 SpecBadgePill(
                     text = if (state.isPlaying) "STREAMING" else "IDLE",
@@ -908,6 +941,7 @@ private fun SignalLabCard(
                 )
             }
 
+            val toneChipColors = meldFilterChipColors(ui.primaryAccent)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -917,12 +951,14 @@ private fun SignalLabCard(
                     FilterChip(
                         selected = state.selectedTone == tone,
                         onClick = onClick,
-                        label = { Text(tone.label, style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(tone.label, style = MaterialTheme.typography.labelSmall) },
+                        colors = toneChipColors
                     )
                 }
             }
 
             Text("Test Sample Rate", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val labRateChipColors = meldFilterChipColors(PrecisionCyan)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -932,19 +968,22 @@ private fun SignalLabCard(
                     FilterChip(
                         selected = state.sampleRateHz == rate,
                         onClick = onClick,
-                        label = { Text(formatKhz(rate), style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(formatKhz(rate), style = MaterialTheme.typography.labelSmall) },
+                        colors = labRateChipColors
                     )
                 }
             }
 
             Text("Test Bit Depth", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val labDepthChipColors = meldFilterChipColors(AmberGold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LAB_BIT_DEPTHS.forEach { (bits, lbl) ->
                     val onClick = remember(bits, onSelectBitDepth) { { onSelectBitDepth(bits) } }
                     FilterChip(
                         selected = state.bitDepthBits == bits,
                         onClick = onClick,
-                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                        colors = labDepthChipColors
                     )
                 }
             }
@@ -959,10 +998,12 @@ private fun SignalLabCard(
                 color = if (state.isPlaying) SignalGreen else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            val playBtnBg = if (state.isPlaying) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
             Button(
                 onClick = onTogglePlay,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.isPlaying) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    containerColor = playBtnBg,
+                    contentColor = contrastOnColor(playBtnBg)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

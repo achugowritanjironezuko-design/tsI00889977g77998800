@@ -31,6 +31,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.example.LiveDecodedFormat
+import com.example.LiveHiResOutputState
 import com.example.MainActivity
 import com.example.MeldAudioApp
 import com.example.R
@@ -79,6 +80,7 @@ class MeldPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
+    private var hiResProcessor: HiResSampleRateProcessor? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var hasAppliedDevice: Boolean = false
@@ -88,6 +90,12 @@ class MeldPlaybackService : MediaSessionService() {
     private var lastTargetSampleRateHz: Int? = null
     private var lastTargetBitDepthBits: Int? = null
     private var lastVisualHeightPx: Int = -1
+    private var hasConfiguredDspParams: Boolean = false
+    private var lastRequestedRateOptionHz: Int = -1
+    private var lastRequestedBitDepthOption: Int = -1
+    private var lastRequestedBitPerfect: Boolean = false
+    @Volatile
+    private var runtimeRateCapHz: Int = 384000
 
     override fun onCreate() {
         super.onCreate()
@@ -176,9 +184,18 @@ class MeldPlaybackService : MediaSessionService() {
             .setConstantBitrateSeekingAlwaysEnabled(true)
         val mediaSourceFactory = DefaultMediaSourceFactory(resolvingDataSourceFactory, extractorsFactory)
 
-        // Zero internal EQ/Crossfeed AudioProcessor: audio passes cleanly to system HAL / USB DAC
-        // so RootlessJamesDSP handles EQ & Crossfeed system-wide without double processing.
-        // Enable VLC-style hardware->software decoder fallback across all containers/codecs.
+        val processor = HiResSampleRateProcessor { outRate, outBits, isResampling, isBypassed ->
+            app.liveHiResOutput.value = LiveHiResOutputState(
+                outputSampleRateHz = outRate,
+                outputBitDepthBits = outBits,
+                isResampling = isResampling,
+                isBypassed = isBypassed,
+                isActive = outRate > 0
+            )
+        }.also { hiResProcessor = it }
+
+        // 64-bit Blackman-Harris windowed-sinc precision processor upstream of AudioFlinger
+        // (zero internal EQ/Crossfeed so RootlessJamesDSP remains clean).
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -188,6 +205,7 @@ class MeldPlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(true)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(processor))
                     .build()
             }
         }
@@ -294,18 +312,40 @@ class MeldPlaybackService : MediaSessionService() {
                 val idx = player.currentMediaItemIndex
                 val attemptKey = "${curKey ?: "unknown"}_$idx"
 
-                val isRecoverableCodecOrSinkError =
+                val isAudioSinkError =
                     error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+
+                val isRecoverableCodecOrSinkError =
+                    isAudioSinkError ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
 
+                // Step down sample rate cap cleanly if hardware rejects ultra-high (352.8k/384k) AudioTrack
+                val steppedRateKey = if (isAudioSinkError && runtimeRateCapHz > 48000) {
+                    val nextCap = when {
+                        runtimeRateCapHz > 192000 -> 192000
+                        runtimeRateCapHz > 96000 -> 96000
+                        else -> 48000
+                    }
+                    runtimeRateCapHz = nextCap
+                    hiResProcessor?.updateParameters(
+                        targetSampleRateHz = lastRequestedRateOptionHz.coerceAtMost(nextCap),
+                        targetBitDepthBits = lastRequestedBitDepthOption,
+                        bitPerfectMode = false,
+                        maxHardwareRateHz = nextCap
+                    )
+                    "${attemptKey}_cap_$nextCap"
+                } else {
+                    attemptKey
+                }
+
                 if (isRecoverableCodecOrSinkError &&
-                    lastAudioSinkRecoveryKey != attemptKey &&
+                    lastAudioSinkRecoveryKey != steppedRateKey &&
                     idx in 0 until player.mediaItemCount
                 ) {
-                    lastAudioSinkRecoveryKey = attemptKey
+                    lastAudioSinkRecoveryKey = steppedRateKey
                     val resumePos = player.currentPosition.coerceAtLeast(0L)
                     runCatching { app.usbDacManager.clearBitPerfectMixer() }
                     runCatching { player.setPreferredAudioDevice(null) }
@@ -459,6 +499,10 @@ class MeldPlaybackService : MediaSessionService() {
 
             val selectedDeviceId = selectedDevice?.id
             if (!hasAppliedDevice || lastAppliedDeviceId != selectedDeviceId) {
+                if (lastAppliedDeviceId != selectedDeviceId) {
+                    // New output hardware detected: lift any prior software step-down ceiling
+                    runtimeRateCapHz = 384000
+                }
                 val routedOk = runCatching {
                     player.setPreferredAudioDevice(selectedDevice)
                 }.isSuccess
@@ -473,15 +517,70 @@ class MeldPlaybackService : MediaSessionService() {
 
             val bitPerfectActive = dac.bitPerfectMode
             val liveFmt = app.liveDecodedFormat.value
-            val targetHz = if (dac.targetSampleRate.hz > 0) {
-                dac.targetSampleRate.hz
+            val hwMaxRate = app.usbDacManager.getMaxHardwareSampleRateHz()
+            val dspMaxCap = if (bitPerfectActive) {
+                hwMaxRate.coerceAtMost(runtimeRateCapHz)
             } else {
-                liveFmt.sampleRateHz
+                // Allow software DSP upsampling up to user's chosen 48..384 kHz target (bounded only by runtime fallback cap)
+                maxOf(hwMaxRate, dac.targetSampleRate.hz.takeIf { it > 0 } ?: hwMaxRate).coerceAtMost(runtimeRateCapHz)
+            }
+
+            val targetHz = if (dac.targetSampleRate.hz > 0) {
+                dac.targetSampleRate.hz.coerceAtMost(dspMaxCap)
+            } else {
+                liveFmt.sampleRateHz.takeIf { it > 0 } ?: 44100
             }
             val targetBits = if (dac.targetBitDepth.bits > 0) {
                 dac.targetBitDepth.bits
             } else {
                 liveFmt.bitDepth
+            }
+
+            hiResProcessor?.updateParameters(
+                targetSampleRateHz = dac.targetSampleRate.hz,
+                targetBitDepthBits = dac.targetBitDepth.bits,
+                bitPerfectMode = bitPerfectActive,
+                maxHardwareRateHz = dspMaxCap
+            )
+
+            // Re-configure AudioSink format immediately when user changes 48-384 kHz / Bit-Depth / Bit-Perfect mid-playback
+            val userDspSettingChanged = hasConfiguredDspParams && (
+                lastRequestedRateOptionHz != dac.targetSampleRate.hz ||
+                    lastRequestedBitDepthOption != dac.targetBitDepth.bits ||
+                    lastRequestedBitPerfect != bitPerfectActive
+                )
+            if (lastRequestedRateOptionHz != dac.targetSampleRate.hz) {
+                // User intentionally picked a new rate: lift temporary fallback cap to retry cleanly
+                runtimeRateCapHz = 384000
+                hiResProcessor?.updateParameters(
+                    targetSampleRateHz = dac.targetSampleRate.hz,
+                    targetBitDepthBits = dac.targetBitDepth.bits,
+                    bitPerfectMode = bitPerfectActive,
+                    maxHardwareRateHz = if (bitPerfectActive) {
+                        hwMaxRate
+                    } else {
+                        maxOf(hwMaxRate, dac.targetSampleRate.hz.takeIf { it > 0 } ?: hwMaxRate)
+                    }
+                )
+            }
+            lastRequestedRateOptionHz = dac.targetSampleRate.hz
+            lastRequestedBitDepthOption = dac.targetBitDepth.bits
+            lastRequestedBitPerfect = bitPerfectActive
+            hasConfiguredDspParams = true
+
+            if (userDspSettingChanged &&
+                player.mediaItemCount > 0 &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+            ) {
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                val curIdx = player.currentMediaItemIndex
+                val wasPlayWhenReady = player.playWhenReady
+                if (curIdx in 0 until player.mediaItemCount) {
+                    player.stop()
+                    player.seekTo(curIdx, resumePos)
+                    player.prepare()
+                    player.playWhenReady = wasPlayWhenReady
+                }
             }
 
             val currentUsbDeviceId = app.usbDacManager.getSelectedAudioDeviceInfo()?.id

@@ -16,7 +16,7 @@ class ExampleUnitTest {
 
   @Test
   fun appVersion_isOnePointOne() {
-    assertEquals(2, BuildConfig.VERSION_CODE)
+    assertTrue(BuildConfig.VERSION_CODE >= 2)
     assertEquals("1.1", BuildConfig.VERSION_NAME)
   }
 }

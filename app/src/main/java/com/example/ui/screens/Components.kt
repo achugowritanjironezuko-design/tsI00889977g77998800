@@ -96,6 +96,7 @@ import androidx.compose.material3.TextButton
 import com.example.data.model.DownloadStatus
 import com.example.data.repository.DownloadProgressState
 import com.example.ui.theme.StudioViolet
+import com.example.ui.theme.contrastOnColor
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sin
@@ -346,9 +347,10 @@ fun EnvironmentModeQuickBar(
                 else -> ui.primaryAccent
             }
             val fg = when {
+                !selected && ui.isDarkTheme -> Color.White.copy(alpha = 0.85f)
                 !selected -> MaterialTheme.colorScheme.onSurfaceVariant
-                ui.designStyle == UiDesignStyle.IOS_27 -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onPrimary
+                ui.designStyle == UiDesignStyle.IOS_27 -> Color.White
+                else -> contrastOnColor(ui.primaryAccent)
             }
             val chipBorder = if (selected && ui.designStyle == UiDesignStyle.IOS_27) {
                 Modifier.border(1.dp, Color.White.copy(alpha = 0.55f), chipShape)
@@ -996,10 +998,22 @@ fun TrackInspectorDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Audio Track Inspector") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        title = {
+            Text(
+                "Audio Track Inspector",
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(track.title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     "${track.artist} • ${track.album}",
                     style = MaterialTheme.typography.bodySmall,
