@@ -45,11 +45,14 @@ class UsbExtensionBridgeManager(private val context: Context) {
         const val ROOTLESS_JAMESDSP_RELEASES_URL =
             "https://github.com/ThePBone/RootlessJamesDSP/releases"
         const val SAMSUNG_MUSIC_PACKAGE = "com.sec.android.app.music"
+        const val YOUTUBE_PACKAGE = "com.google.android.youtube"
+        const val YOUTUBE_MUSIC_PACKAGE = "com.google.android.apps.youtube.music"
 
         private val KNOWN_MUSIC_PACKAGES = linkedMapOf(
             SAMSUNG_MUSIC_PACKAGE to ("Samsung Music" to true),
-            "com.spotify.music" to ("Spotify" to false),
-            "com.google.android.apps.youtube.music" to ("YouTube Music" to false),
+            YOUTUBE_PACKAGE to ("YouTube" to true),
+            YOUTUBE_MUSIC_PACKAGE to ("YouTube Music" to true),
+            "com.spotify.music" to ("Spotify" to true),
             "com.maxmpz.audioplayer" to ("Poweramp" to false),
             "com.apple.android.music" to ("Apple Music" to false),
             "com.aspiro.tidal" to ("TIDAL" to false),
@@ -63,7 +66,23 @@ class UsbExtensionBridgeManager(private val context: Context) {
             "com.bandcamp.android" to ("Bandcamp" to false),
             "com.soundcloud.android" to ("SoundCloud" to false),
             "com.amazon.mp3" to ("Amazon Music" to false),
-            "deezer.android.app" to ("Deezer" to false)
+            "deezer.android.app" to ("Deezer" to false),
+            "app.revanced.android.youtube" to ("YouTube ReVanced" to false),
+            "app.rvx.android.youtube" to ("YouTube RVX" to false),
+            "app.revanced.android.apps.youtube.music" to ("YT Music ReVanced" to false),
+            "org.schabi.newpipe" to ("NewPipe" to false),
+            "com.google.android.apps.youtube.kids" to ("YouTube Kids" to false),
+            "com.jio.media.jiobeats" to ("JioSaavn" to false),
+            "com.gaana" to ("Gaana" to false),
+            "com.bsbportal.music" to ("Wynk Music" to false),
+            "com.miui.player" to ("Xiaomi Music" to false),
+            "com.heytap.music" to ("HeyTap / ColorOS Music" to false),
+            "com.oppo.music" to ("OPPO Music" to false),
+            "com.oneplus.music" to ("OnePlus Music" to false),
+            "com.sonyericsson.music" to ("Sony Music" to false),
+            "com.spotify.lite" to ("Spotify Lite" to false),
+            "com.mxtech.videoplayer.ad" to ("MX Player" to false),
+            "com.mxtech.videoplayer.pro" to ("MX Player Pro" to false)
         )
     }
 
@@ -331,13 +350,52 @@ class UsbExtensionBridgeManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun openSystemAudioEffectsPanel(): Boolean {
-        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+    private fun buildSystemEffectsIntent(): Intent {
+        return Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
             putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
             putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
             if (currentAudioSessionId > 0) {
                 putExtra(AudioEffect.EXTRA_AUDIO_SESSION, currentAudioSessionId)
             }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun canOpenSystemAudioEffectsPanel(): Boolean {
+        return runCatching {
+            buildSystemEffectsIntent().resolveActivity(context.packageManager) != null
+        }.getOrDefault(false)
+    }
+
+    fun openSystemAudioEffectsPanel(): Boolean {
+        return runCatching {
+            context.startActivity(buildSystemEffectsIntent())
+            true
+        }.getOrDefault(false)
+    }
+
+    fun canOpenSystemSoundSettings(): Boolean {
+        val intent = Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)
+        return runCatching { intent.resolveActivity(context.packageManager) != null }.getOrDefault(false)
+    }
+
+    fun openSystemSoundSettings(): Boolean {
+        val intent = Intent(android.provider.Settings.ACTION_SOUND_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun canOpenDeveloperUsbSettings(): Boolean {
+        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+        return runCatching { intent.resolveActivity(context.packageManager) != null }.getOrDefault(false)
+    }
+
+    fun openDeveloperUsbSettings(): Boolean {
+        val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {
@@ -378,16 +436,24 @@ class UsbExtensionBridgeManager(private val context: Context) {
             val isMeld = packageName.contains("meld", ignoreCase = true) ||
                 label.contains("meld", ignoreCase = true)
             val isSamsungMusic = packageName == SAMSUNG_MUSIC_PACKAGE
-            val isPriority = partnerOverride ?: (isMeld || isSamsungMusic)
+            val isYoutubeFamily = packageName == YOUTUBE_PACKAGE ||
+                packageName == YOUTUBE_MUSIC_PACKAGE ||
+                packageName == "com.google.android.apps.youtube.kids" ||
+                packageName.contains("youtube", ignoreCase = true)
+            val isPriority = partnerOverride ?: (isMeld || isSamsungMusic || isYoutubeFamily || packageName == "com.spotify.music")
             val role = when {
                 isMeld -> "Primary Meld Partner"
                 isSamsungMusic -> "Samsung Music Partner"
-                else -> "Music Player • Shared USB HAL"
+                packageName == YOUTUBE_PACKAGE -> "YouTube Audio & Video"
+                packageName == YOUTUBE_MUSIC_PACKAGE -> "YouTube Music Streaming"
+                packageName == "com.spotify.music" -> "Spotify Streaming"
+                else -> "Music & Media App • Global USB Hi-Fi"
             }
             val note = when {
-                isMeld -> "USB DAC + RootlessJamesDSP Capture Ready"
-                isSamsungMusic -> "System USB HAL Routing + RootlessJamesDSP Ready"
-                else -> "Receives USB DAC Output & System DSP Capture"
+                isMeld -> "USB DAC + Global Hi-Fi DSP & RootlessJamesDSP Ready"
+                isSamsungMusic -> "Shared USB HAL Routing + Global Hi-Fi EQ Ready"
+                isYoutubeFamily -> "Global Hi-Fi EQ/Clarity + Shared USB DAC Routing Active"
+                else -> "Receives USB DAC Output & System-Wide Hi-Fi Processing"
             }
 
             found[packageName] = MusicExtensionAppInfo(
@@ -436,14 +502,19 @@ class UsbExtensionBridgeManager(private val context: Context) {
                 }.getOrNull()
                 if (appInfo != null) {
                     inspectAndAdd(pkg, friendlyName, partner)
-                } else if (pkg == SAMSUNG_MUSIC_PACKAGE) {
+                } else if (pkg == SAMSUNG_MUSIC_PACKAGE || pkg == YOUTUBE_PACKAGE || pkg == YOUTUBE_MUSIC_PACKAGE) {
+                    val roleLbl = when (pkg) {
+                        YOUTUBE_PACKAGE -> "YouTube Audio & Video"
+                        YOUTUBE_MUSIC_PACKAGE -> "YouTube Music Streaming"
+                        else -> "Samsung Music Partner"
+                    }
                     found[pkg] = MusicExtensionAppInfo(
                         packageName = pkg,
                         appName = friendlyName,
                         isInstalled = false,
-                        roleLabel = "Samsung Music Partner",
+                        roleLabel = roleLbl,
                         isPriorityPartner = true,
-                        usbRoutingNote = "Supported via Shared USB HAL & RootlessJamesDSP"
+                        usbRoutingNote = "Supported via Shared USB HAL & Global Hi-Fi DSP"
                     )
                 }
             }

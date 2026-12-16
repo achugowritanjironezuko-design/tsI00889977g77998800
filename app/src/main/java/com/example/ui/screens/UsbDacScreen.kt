@@ -36,12 +36,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,13 +62,16 @@ import com.example.R
 import com.example.audio.UsbDacManager
 import com.example.data.model.AudioOutputEndpoint
 import com.example.data.model.DacSettings
+import com.example.data.model.HalSystemDiagnostics
 import com.example.data.model.OutputEndpointCategory
 import com.example.data.model.SignalLabState
 import com.example.data.model.TargetBitDepth
 import com.example.data.model.TargetSampleRate
 import com.example.data.model.TestToneType
 import com.example.data.model.UiDesignStyle
+import com.example.data.model.UsbBufferPreset
 import com.example.data.model.UsbDacHardwareInfo
+import com.example.data.model.UsbHardwareVolumeState
 import com.example.ui.Lock120HzScrollEffect
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AppIcons
@@ -78,6 +86,7 @@ import com.example.ui.theme.contrastOnColor
 import com.example.ui.theme.meldFilterChipColors
 import com.example.ui.theme.meldOutlinedButtonColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val ALL_KHZ_TIERS = listOf(44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000)
 private val LAB_SAMPLE_RATES = listOf(44100, 48000, 96000, 192000, 384000)
@@ -98,12 +107,28 @@ fun UsbDacScreen(
     usbEventLog: String,
     usbDetectionStatus: UsbDacManager.UsbDetectionServiceStatus,
     signalLabState: SignalLabState,
+    usbHardwareVolume: UsbHardwareVolumeState = UsbHardwareVolumeState(),
+    halDiagnostics: HalSystemDiagnostics = HalSystemDiagnostics(),
+    canOpenSystemEffects: Boolean = false,
+    canOpenSystemSoundSettings: Boolean = false,
+    canOpenDeveloperUsbSettings: Boolean = false,
     onRefreshHardware: () -> Unit,
     onSelectEndpoint: (Int) -> Unit,
     onRequestUsbPermission: (String) -> Unit,
     onToggleExclusiveClaim: (UsbDacHardwareInfo) -> Unit,
     onSetBitPerfect: (Boolean) -> Unit,
+    onSetAllAppsUsbBridge: (Boolean) -> Unit = {},
     onSetAuxHighQuality: (Boolean) -> Unit,
+    onSetBypassDspInBitPerfect: (Boolean) -> Unit = {},
+    onSetDsdOverPcm: (Boolean) -> Unit = {},
+    onSetGapless: (Boolean) -> Unit = {},
+    onSetUsbBuffer: (UsbBufferPreset) -> Unit = {},
+    onSetAutoRequestUsbPermission: (Boolean) -> Unit = {},
+    onSetSyncSystemVolumeWithDac: (Boolean) -> Unit = {},
+    onSetPauseOnUsbDetach: (Boolean) -> Unit = {},
+    onSetDuckOnAudioFocus: (Boolean) -> Unit = {},
+    onSetUsbHardwareVolumePercent: (Int) -> Unit = {},
+    onSetUsbHardwareMuted: (Boolean) -> Unit = {},
     onSetTargetSampleRate: (TargetSampleRate) -> Unit,
     onSetTargetBitDepth: (TargetBitDepth) -> Unit,
     onSelectLabTone: (TestToneType) -> Unit,
@@ -111,6 +136,9 @@ fun UsbDacScreen(
     onSelectLabBitDepth: (Int) -> Unit,
     onToggleLabPlayback: () -> Unit,
     onSetBackgroundService: (Boolean) -> Unit = {},
+    onOpenSystemEffects: () -> Unit = {},
+    onOpenSystemSoundSettings: () -> Unit = {},
+    onOpenDeveloperUsbSettings: () -> Unit = {},
     onOpenMediaFile: () -> Unit = {},
     onSelectDesignStyle: (UiDesignStyle) -> Unit = {},
     bottomPadding: Dp
@@ -132,8 +160,17 @@ fun UsbDacScreen(
     val oneUiHeaderEnabled = dacSettings.oneUiViewingHeaderEnabled
     val uiDesignStyle = dacSettings.uiDesignStyle
     val bitPerfectMode = dacSettings.bitPerfectMode
+    val allAppsUsbBridgeEnabled = dacSettings.allAppsUsbBridgeEnabled
     val auxHighQualityMode = dacSettings.auxHighQualityMode
     val backgroundServiceEnabled = dacSettings.backgroundServiceEnabled
+    val bypassDspInBitPerfect = dacSettings.bypassDspInBitPerfect
+    val dsdOverPcmEnabled = dacSettings.dsdOverPcmEnabled
+    val gaplessPlayback = dacSettings.gaplessPlayback
+    val usbBufferPreset = dacSettings.usbBufferPreset
+    val autoRequestUsbPermission = dacSettings.autoRequestUsbPermission
+    val syncSystemVolumeWithDac = dacSettings.syncSystemVolumeWithDac
+    val pauseOnUsbDetach = dacSettings.pauseOnUsbDetach
+    val duckOnAudioFocus = dacSettings.duckOnAudioFocus
     val targetSampleRate = dacSettings.targetSampleRate
     val targetBitDepth = dacSettings.targetBitDepth
 
@@ -216,9 +253,19 @@ fun UsbDacScreen(
             }
         }
 
+        item(key = "usb_hardware_volume_card", contentType = "usb_volume") {
+            UsbHardwareVolumeCard(
+                volumeState = usbHardwareVolume,
+                syncSystemVolumeWithDac = syncSystemVolumeWithDac,
+                onVolumeChangePercent = onSetUsbHardwareVolumePercent,
+                onToggleMute = onSetUsbHardwareMuted,
+                onToggleSyncSystemVolume = onSetSyncSystemVolumeWithDac
+            )
+        }
+
         item(key = "sample_rate_header", contentType = "section_header") {
             Text(
-                text = "AUX & USB DAC SAMPLE RATE ENGINE",
+                text = "COMPLETE USB HOST, HAL & AUDIO SETTINGS",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -227,16 +274,45 @@ fun UsbDacScreen(
         item(key = "sample_rate_card", contentType = "settings_group") {
             SampleRateEngineCard(
                 bitPerfectMode = bitPerfectMode,
+                allAppsUsbBridgeEnabled = allAppsUsbBridgeEnabled,
+                autoRequestUsbPermission = autoRequestUsbPermission,
                 auxHighQualityMode = auxHighQualityMode,
                 backgroundServiceEnabled = backgroundServiceEnabled,
+                bypassDspInBitPerfect = bypassDspInBitPerfect,
+                dsdOverPcmEnabled = dsdOverPcmEnabled,
+                gaplessPlayback = gaplessPlayback,
+                pauseOnUsbDetach = pauseOnUsbDetach,
+                duckOnAudioFocus = duckOnAudioFocus,
+                usbBufferPreset = usbBufferPreset,
                 targetSampleRate = targetSampleRate,
                 targetBitDepth = targetBitDepth,
                 supportedSampleRateSet = supportedSampleRateSet,
                 onSetBitPerfect = onSetBitPerfect,
+                onSetAllAppsUsbBridge = onSetAllAppsUsbBridge,
+                onSetAutoRequestUsbPermission = onSetAutoRequestUsbPermission,
                 onSetAuxHighQuality = onSetAuxHighQuality,
                 onSetBackgroundService = onSetBackgroundService,
+                onSetBypassDspInBitPerfect = onSetBypassDspInBitPerfect,
+                onSetDsdOverPcm = onSetDsdOverPcm,
+                onSetGapless = onSetGapless,
+                onSetPauseOnUsbDetach = onSetPauseOnUsbDetach,
+                onSetDuckOnAudioFocus = onSetDuckOnAudioFocus,
+                onSetUsbBuffer = onSetUsbBuffer,
                 onSetTargetSampleRate = onSetTargetSampleRate,
                 onSetTargetBitDepth = onSetTargetBitDepth
+            )
+        }
+
+        item(key = "hal_diagnostics_card", contentType = "hal_diag") {
+            HalSystemDiagnosticsCard(
+                diagnostics = halDiagnostics,
+                canOpenSystemSoundSettings = canOpenSystemSoundSettings,
+                canOpenDeveloperUsbSettings = canOpenDeveloperUsbSettings,
+                canOpenSystemEffects = canOpenSystemEffects,
+                onRefreshHardware = onRefreshHardware,
+                onOpenSystemSoundSettings = onOpenSystemSoundSettings,
+                onOpenDeveloperUsbSettings = onOpenDeveloperUsbSettings,
+                onOpenSystemEffects = onOpenSystemEffects
             )
         }
 
@@ -498,17 +574,130 @@ private fun UsbEmptyHardwareCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UsbHardwareVolumeCard(
+    volumeState: UsbHardwareVolumeState,
+    syncSystemVolumeWithDac: Boolean,
+    onVolumeChangePercent: (Int) -> Unit,
+    onToggleMute: (Boolean) -> Unit,
+    onToggleSyncSystemVolume: (Boolean) -> Unit
+) {
+    val accent = if (volumeState.hasUacHardwareVolume) SignalGreen else PrecisionCyan
+    var sliderVal by remember(volumeState.volumePercent) {
+        mutableFloatStateOf(volumeState.volumePercent.toFloat())
+    }
+    OsCardSurface(accentColor = accent) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "USB DAC HARDWARE GAIN & VOLUME",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent
+                    )
+                    Text(
+                        volumeState.controlSourceLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                SpecBadgePill(
+                    text = if (volumeState.isMuted) {
+                        "MUTED"
+                    } else {
+                        "${sliderVal.roundToInt()}% (${volumeState.currentDbLabel})"
+                    },
+                    accentColor = if (volumeState.isMuted) AmberGold else accent
+                )
+            }
+
+            Slider(
+                value = sliderVal,
+                onValueChange = { sliderVal = it },
+                onValueChangeFinished = {
+                    onVolumeChangePercent(sliderVal.roundToInt())
+                },
+                valueRange = 0f..100f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent
+                ),
+                modifier = Modifier.testTag("usb_hardware_volume_slider")
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SpecBadgePill(
+                    text = "Range ${volumeState.minDbLabel} to ${volumeState.maxDbLabel}",
+                    accentColor = PrecisionCyan
+                )
+                SpecBadgePill(
+                    text = "Media Vol ${volumeState.systemMediaVolume}/${volumeState.systemMediaMaxVolume}",
+                    accentColor = AmberGold
+                )
+                if (volumeState.hasUacHardwareMute) {
+                    SpecBadgePill("UAC Mute Supported", SignalGreen)
+                }
+            }
+
+            UsbSwitchSettingRow(
+                title = "Mute USB DAC Output",
+                subtitle = if (volumeState.hasUacHardwareMute) {
+                    "Sends UAC Feature Unit Mute controlTransfer directly to the USB DAC."
+                } else {
+                    "Mutes Android USB media stream output cleanly."
+                },
+                checked = volumeState.isMuted,
+                onCheckedChange = onToggleMute,
+                testTag = "switch_usb_hardware_mute"
+            )
+
+            UsbSwitchSettingRow(
+                title = "Sync Android Media Volume with USB DAC",
+                subtitle = "Keeps system media volume buttons synchronized with DAC hardware gain.",
+                checked = syncSystemVolumeWithDac,
+                onCheckedChange = onToggleSyncSystemVolume,
+                testTag = "switch_sync_usb_volume"
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SampleRateEngineCard(
     bitPerfectMode: Boolean,
+    allAppsUsbBridgeEnabled: Boolean,
+    autoRequestUsbPermission: Boolean,
     auxHighQualityMode: Boolean,
     backgroundServiceEnabled: Boolean,
+    bypassDspInBitPerfect: Boolean,
+    dsdOverPcmEnabled: Boolean,
+    gaplessPlayback: Boolean,
+    pauseOnUsbDetach: Boolean,
+    duckOnAudioFocus: Boolean,
+    usbBufferPreset: UsbBufferPreset,
     targetSampleRate: TargetSampleRate,
     targetBitDepth: TargetBitDepth,
     supportedSampleRateSet: Set<Int>,
     onSetBitPerfect: (Boolean) -> Unit,
+    onSetAllAppsUsbBridge: (Boolean) -> Unit,
+    onSetAutoRequestUsbPermission: (Boolean) -> Unit,
     onSetAuxHighQuality: (Boolean) -> Unit,
     onSetBackgroundService: (Boolean) -> Unit,
+    onSetBypassDspInBitPerfect: (Boolean) -> Unit,
+    onSetDsdOverPcm: (Boolean) -> Unit,
+    onSetGapless: (Boolean) -> Unit,
+    onSetPauseOnUsbDetach: (Boolean) -> Unit,
+    onSetDuckOnAudioFocus: (Boolean) -> Unit,
+    onSetUsbBuffer: (UsbBufferPreset) -> Unit,
     onSetTargetSampleRate: (TargetSampleRate) -> Unit,
     onSetTargetBitDepth: (TargetBitDepth) -> Unit
 ) {
@@ -523,6 +712,22 @@ private fun SampleRateEngineCard(
             )
 
             UsbSwitchSettingRow(
+                title = "Shared All-Apps USB HAL Bridge",
+                subtitle = "Keeps kernel USB audio shared across YouTube, YT Music, Samsung Music & all music apps.",
+                checked = allAppsUsbBridgeEnabled,
+                onCheckedChange = onSetAllAppsUsbBridge,
+                testTag = "switch_shared_usb_hal_bridge"
+            )
+
+            UsbSwitchSettingRow(
+                title = "Auto-Request USB Host Permission on Attach",
+                subtitle = "Automatically prompts Android USB Host consent when a USB-C DAC is plugged in.",
+                checked = autoRequestUsbPermission,
+                onCheckedChange = onSetAutoRequestUsbPermission,
+                testTag = "switch_auto_usb_permission"
+            )
+
+            UsbSwitchSettingRow(
                 title = "3.5mm Aux / Line-Out Hi-Fi Mode",
                 subtitle = "Enables 32-bit float AudioSink & high-rate Sonic oversampling on wired Aux outputs.",
                 checked = auxHighQualityMode,
@@ -532,10 +737,50 @@ private fun SampleRateEngineCard(
 
             UsbSwitchSettingRow(
                 title = "Run USB Extension in Background",
-                subtitle = "Keeps foreground USB DAC detection, HAL routing & RootlessJamesDSP session bridge alive while using Meld or Samsung Music.",
+                subtitle = "Keeps foreground USB DAC detection, HAL routing & Global Hi-Fi DSP alive while switching apps.",
                 checked = backgroundServiceEnabled,
                 onCheckedChange = onSetBackgroundService,
                 testTag = "switch_background_usb_service"
+            )
+
+            UsbSwitchSettingRow(
+                title = "Auto-Bypass DSP in Bit-Perfect Mode",
+                subtitle = "Disables Global Hi-Fi DSP & RootlessJamesDSP automatically when Bit-Perfect is enabled.",
+                checked = bypassDspInBitPerfect,
+                onCheckedChange = onSetBypassDspInBitPerfect,
+                testTag = "switch_usb_bypass_dsp"
+            )
+
+            UsbSwitchSettingRow(
+                title = "DSD over PCM (DoP)",
+                subtitle = "Packs DSD64/128 streams into 24-bit PCM frames for compatible UAC2 DACs.",
+                checked = dsdOverPcmEnabled,
+                onCheckedChange = onSetDsdOverPcm,
+                testTag = "switch_usb_dop"
+            )
+
+            UsbSwitchSettingRow(
+                title = "Pause on USB DAC Unplug / Becoming Noisy",
+                subtitle = "Automatically pauses playback immediately if USB-C DAC or headphones are disconnected.",
+                checked = pauseOnUsbDetach,
+                onCheckedChange = onSetPauseOnUsbDetach,
+                testTag = "switch_pause_on_usb_detach"
+            )
+
+            UsbSwitchSettingRow(
+                title = "Auto Audio Focus & Ducking",
+                subtitle = "Automatically ducks or pauses when notifications, calls, YouTube, or other apps take audio focus.",
+                checked = duckOnAudioFocus,
+                onCheckedChange = onSetDuckOnAudioFocus,
+                testTag = "switch_duck_audio_focus"
+            )
+
+            UsbSwitchSettingRow(
+                title = "Gapless Playback",
+                subtitle = "Zero-gap album pre-buffering for live concerts & classical transitions.",
+                checked = gaplessPlayback,
+                onCheckedChange = onSetGapless,
+                testTag = "switch_usb_gapless"
             )
 
             UsbSampleRateChips(
@@ -548,6 +793,143 @@ private fun SampleRateEngineCard(
                 targetBitDepth = targetBitDepth,
                 onSetTargetBitDepth = onSetTargetBitDepth
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "USB Isochronous Buffer Size",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val bufChipColors = meldFilterChipColors(PrecisionCyan)
+                    UsbBufferPreset.entries.forEach { preset ->
+                        val onClick = remember(preset, onSetUsbBuffer) { { onSetUsbBuffer(preset) } }
+                        FilterChip(
+                            selected = usbBufferPreset == preset,
+                            onClick = onClick,
+                            label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = bufChipColors,
+                            modifier = Modifier.testTag("usb_buffer_${preset.ms}")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HalSystemDiagnosticsCard(
+    diagnostics: HalSystemDiagnostics,
+    canOpenSystemSoundSettings: Boolean,
+    canOpenDeveloperUsbSettings: Boolean,
+    canOpenSystemEffects: Boolean,
+    onRefreshHardware: () -> Unit,
+    onOpenSystemSoundSettings: () -> Unit,
+    onOpenDeveloperUsbSettings: () -> Unit,
+    onOpenSystemEffects: () -> Unit
+) {
+    OsCardSurface(accentColor = PrecisionCyan) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "ANDROID AUDIO HAL & USB SYSTEM DIAGNOSTICS",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PrecisionCyan
+                    )
+                    Text(
+                        "Real-time OS AudioManager & Mixer Capabilities",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                IconButton(
+                    onClick = onRefreshHardware,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("refresh_hal_diag_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh HAL diagnostics")
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpecBadgePill(
+                    text = "HAL ${formatKhz(diagnostics.halOutputSampleRateHz)}",
+                    accentColor = PrecisionCyan
+                )
+                if (diagnostics.halFramesPerBuffer > 0) {
+                    SpecBadgePill(
+                        text = "${diagnostics.halFramesPerBuffer} frames/buf",
+                        accentColor = SignalGreen
+                    )
+                }
+                SpecBadgePill(
+                    text = "Mode: ${diagnostics.audioModeLabel}",
+                    accentColor = AmberGold
+                )
+                SpecBadgePill(
+                    text = if (diagnostics.musicActive) "MUSIC STREAM ACTIVE" else "STREAM IDLE",
+                    accentColor = if (diagnostics.musicActive) SignalGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SpecBadgePill(
+                    text = if (diagnostics.supportsAudioMixerAttributesApi) "API 34+ Bit-Perfect HAL Ready" else "Legacy Mixer HAL",
+                    accentColor = if (diagnostics.supportsAudioMixerAttributesApi) SignalGreen else AmberGold
+                )
+            }
+
+            if (canOpenSystemSoundSettings || canOpenDeveloperUsbSettings || canOpenSystemEffects) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canOpenSystemSoundSettings) {
+                        OutlinedButton(
+                            onClick = onOpenSystemSoundSettings,
+                            colors = meldOutlinedButtonColors(),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("open_sound_settings_button")
+                        ) {
+                            Text("Android Sound Settings")
+                        }
+                    }
+                    if (canOpenDeveloperUsbSettings) {
+                        OutlinedButton(
+                            onClick = onOpenDeveloperUsbSettings,
+                            colors = meldOutlinedButtonColors(),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("open_dev_usb_settings_button")
+                        ) {
+                            Text("Developer USB Audio Options")
+                        }
+                    }
+                    if (canOpenSystemEffects) {
+                        OutlinedButton(
+                            onClick = onOpenSystemEffects,
+                            colors = meldOutlinedButtonColors(),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("usb_open_system_effects_button")
+                        ) {
+                            Text("System Audio Effects")
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -893,7 +1275,17 @@ private fun UsbHostHardwareCard(
                 device.interfaces.count { it.hasIsochronousOut }
             }
             Text(
-                text = "${device.interfaces.size} USB interfaces ($isoOutCount Isochronous Audio OUT)",
+                text = buildString {
+                    append("${device.interfaces.size} USB interfaces ($isoOutCount Isochronous Audio OUT)")
+                    if (device.uacFeatureUnitId > 0) {
+                        append(" • Feature Unit #${device.uacFeatureUnitId}")
+                        if (device.hasHardwareVolumeControl) append(" Vol")
+                        if (device.hasHardwareMuteControl) append(" Mute")
+                    }
+                    if (device.usedAlsaFallback) {
+                        append(" • ALSA stream0 merged")
+                    }
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

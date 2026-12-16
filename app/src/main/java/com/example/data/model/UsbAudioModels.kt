@@ -97,7 +97,113 @@ data class UsbDacHardwareInfo(
     val claimedInterfaceId: Int?,
     val uacDetectedSampleRates: List<Int>,
     val uacBitResolutions: List<Int>,
-    val interfaces: List<UsbInterfaceDescriptorInfo>
+    val interfaces: List<UsbInterfaceDescriptorInfo>,
+    val hasHardwareVolumeControl: Boolean = false,
+    val hasHardwareMuteControl: Boolean = false,
+    val uacFeatureUnitId: Int = 0,
+    val uacFeatureAcInterfaceId: Int = 0,
+    val isUac2FeatureUnit: Boolean = false,
+    val usedAlsaFallback: Boolean = false
+)
+
+enum class GlobalDspPreset(
+    val key: String,
+    val label: String,
+    val subtitle: String,
+    val eqGainsDb: List<Float>,
+    val mbcRatio: Float,
+    val mbcThresholdDb: Float
+) {
+    HIFI_STUDIO(
+        key = "hifi_studio",
+        label = "Hi-Fi Studio Clarity",
+        subtitle = "Clean sub-bass extension, recessed 250 Hz boxiness & airy 8-16 kHz sparkle",
+        eqGainsDb = listOf(1.8f, 1.4f, 0.5f, -0.6f, 0.0f, 0.4f, 1.0f, 1.8f, 2.4f, 2.2f),
+        mbcRatio = 1.15f,
+        mbcThresholdDb = -14.0f
+    ),
+    YT_STREAMING_CLARITY(
+        key = "yt_streaming",
+        label = "YT & Streaming HD",
+        subtitle = "Restores treble air & vocal presence lost in AAC/Opus YouTube & streaming audio",
+        eqGainsDb = listOf(1.5f, 1.2f, 0.4f, -0.8f, 0.2f, 1.1f, 2.0f, 2.6f, 3.0f, 2.5f),
+        mbcRatio = 1.25f,
+        mbcThresholdDb = -16.0f
+    ),
+    VOCAL_STAGE(
+        key = "vocal_stage",
+        label = "Vocal & Acoustic",
+        subtitle = "Forward midrange intimacy & acoustic instrument separation for YT Music & podcasts",
+        eqGainsDb = listOf(0.5f, 0.5f, 0.0f, -0.5f, 0.8f, 1.8f, 2.2f, 1.6f, 1.4f, 1.0f),
+        mbcRatio = 1.20f,
+        mbcThresholdDb = -15.0f
+    ),
+    BASS_SUB_WARMTH(
+        key = "bass_warmth",
+        label = "Sub-Bass & Punch",
+        subtitle = "Controlled 31-125 Hz low-end weight without muddying vocals or clipping",
+        eqGainsDb = listOf(4.2f, 3.5f, 2.0f, 0.2f, -0.4f, 0.2f, 0.8f, 1.4f, 1.6f, 1.2f),
+        mbcRatio = 1.30f,
+        mbcThresholdDb = -13.0f
+    ),
+    FLAT_REFERENCE(
+        key = "flat_reference",
+        label = "Pure Flat + Limiter",
+        subtitle = "Zero EQ coloration with brickwall intersample anti-clipping limiter only",
+        eqGainsDb = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f),
+        mbcRatio = 1.0f,
+        mbcThresholdDb = -6.0f
+    );
+
+    companion object {
+        val BAND_FREQUENCIES_HZ = floatArrayOf(
+            31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f
+        )
+
+        fun fromKey(key: String?): GlobalDspPreset =
+            entries.firstOrNull { it.key == key } ?: HIFI_STUDIO
+    }
+}
+
+@Immutable
+data class GlobalAudioEnhancerState(
+    val isEnabled: Boolean = true,
+    val isAttached: Boolean = false,
+    val isBypassedForBitPerfect: Boolean = false,
+    val activePreset: GlobalDspPreset = GlobalDspPreset.HIFI_STUDIO,
+    val preampGainDb: Float = 0.0f,
+    val backendLabel: String = "Initializing Global Hi-Fi DSP...",
+    val targetSessionId: Int = 0
+)
+
+@Immutable
+data class UsbHardwareVolumeState(
+    val deviceKey: String = "",
+    val hasUacHardwareVolume: Boolean = false,
+    val hasUacHardwareMute: Boolean = false,
+    val volumePercent: Int = 100,
+    val isMuted: Boolean = false,
+    val minDbLabel: String = "-64.0 dB",
+    val maxDbLabel: String = "0.0 dB",
+    val currentDbLabel: String = "0.0 dB",
+    val systemMediaVolume: Int = 10,
+    val systemMediaMaxVolume: Int = 15,
+    val isSystemMuted: Boolean = false,
+    val controlSourceLabel: String = "Android Media Volume"
+)
+
+@Immutable
+data class HalSystemDiagnostics(
+    val halOutputSampleRateHz: Int = 48000,
+    val halFramesPerBuffer: Int = 0,
+    val mediaStreamVolume: Int = 0,
+    val mediaStreamMaxVolume: Int = 15,
+    val mediaStreamMuted: Boolean = false,
+    val audioModeLabel: String = "NORMAL",
+    val musicActive: Boolean = false,
+    val wiredHeadsetConnected: Boolean = false,
+    val bluetoothA2dpConnected: Boolean = false,
+    val supportsAudioMixerAttributesApi: Boolean = false
 )
 
 enum class MediaVisualQuality(
@@ -182,6 +288,15 @@ data class DacSettings(
     val dsdOverPcmEnabled: Boolean = true,
     val gaplessPlayback: Boolean = true,
     val preferredOutputDeviceId: Int? = null,
+    val globalAllAppsHifiEnabled: Boolean = true,
+    val globalDspPreset: GlobalDspPreset = GlobalDspPreset.HIFI_STUDIO,
+    val globalPreampGainDb: Float = 0.0f,
+    val autoRequestUsbPermission: Boolean = true,
+    val syncSystemVolumeWithDac: Boolean = true,
+    val pauseOnUsbDetach: Boolean = true,
+    val duckOnAudioFocus: Boolean = true,
+    val usbHardwareVolumePercent: Int = 100,
+    val usbHardwareMuted: Boolean = false,
     val mediaVisualQuality: MediaVisualQuality = MediaVisualQuality.FULL_HD_1080P,
     val darkTheme: Boolean = true,
     val dynamicColor: Boolean = false,

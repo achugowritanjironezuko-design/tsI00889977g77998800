@@ -587,6 +587,8 @@ private fun MeldAudioRoot(
                                 val usbEventLog by viewModel.usbEventLog.collectAsStateWithLifecycle()
                                 val usbDetectionStatus by viewModel.usbDetectionStatus.collectAsStateWithLifecycle()
                                 val signalLabState by viewModel.signalLabState.collectAsStateWithLifecycle()
+                                val usbHardwareVolume by viewModel.usbHardwareVolume.collectAsStateWithLifecycle()
+                                val halDiagnostics by viewModel.halDiagnostics.collectAsStateWithLifecycle()
                                 UsbDacScreen(
                                     endpoints = endpoints,
                                     usbDevices = usbDevices,
@@ -595,12 +597,28 @@ private fun MeldAudioRoot(
                                     usbEventLog = usbEventLog,
                                     usbDetectionStatus = usbDetectionStatus,
                                     signalLabState = signalLabState,
+                                    usbHardwareVolume = usbHardwareVolume,
+                                    halDiagnostics = halDiagnostics,
+                                    canOpenSystemEffects = viewModel.canOpenSystemEffects,
+                                    canOpenSystemSoundSettings = viewModel.canOpenSystemSoundSettings,
+                                    canOpenDeveloperUsbSettings = viewModel.canOpenDeveloperUsbSettings,
                                     onRefreshHardware = viewModel::refreshHardware,
                                     onSelectEndpoint = viewModel::selectOutputEndpoint,
                                     onRequestUsbPermission = viewModel::requestUsbPermission,
                                     onToggleExclusiveClaim = viewModel::toggleExclusiveUsbClaim,
                                     onSetBitPerfect = viewModel::setBitPerfectMode,
+                                    onSetAllAppsUsbBridge = viewModel::setAllAppsUsbBridgeEnabled,
                                     onSetAuxHighQuality = viewModel::setAuxHighQualityMode,
+                                    onSetBypassDspInBitPerfect = viewModel::setBypassDspInBitPerfect,
+                                    onSetDsdOverPcm = viewModel::setDsdOverPcm,
+                                    onSetGapless = viewModel::setGaplessPlayback,
+                                    onSetUsbBuffer = viewModel::setUsbBufferPreset,
+                                    onSetAutoRequestUsbPermission = viewModel::setAutoRequestUsbPermission,
+                                    onSetSyncSystemVolumeWithDac = viewModel::setSyncSystemVolumeWithDac,
+                                    onSetPauseOnUsbDetach = viewModel::setPauseOnUsbDetach,
+                                    onSetDuckOnAudioFocus = viewModel::setDuckOnAudioFocus,
+                                    onSetUsbHardwareVolumePercent = viewModel::setUsbHardwareVolumePercent,
+                                    onSetUsbHardwareMuted = viewModel::setUsbHardwareMuted,
                                     onSetTargetSampleRate = viewModel::setTargetSampleRate,
                                     onSetTargetBitDepth = viewModel::setTargetBitDepth,
                                     onSelectLabTone = viewModel::selectLabTone,
@@ -608,6 +626,9 @@ private fun MeldAudioRoot(
                                     onSelectLabBitDepth = viewModel::selectLabBitDepth,
                                     onToggleLabPlayback = viewModel::toggleLabPlayback,
                                     onSetBackgroundService = viewModel::setBackgroundServiceEnabled,
+                                    onOpenSystemEffects = viewModel::openSystemEffects,
+                                    onOpenSystemSoundSettings = viewModel::openSystemSoundSettings,
+                                    onOpenDeveloperUsbSettings = viewModel::openDeveloperUsbSettings,
                                     onOpenMediaFile = openMediaFileAction,
                                     onSelectDesignStyle = viewModel::setUiDesignStyle,
                                     bottomPadding = if (useRail) miniPlayerHeightDp else 0.dp
@@ -619,6 +640,7 @@ private fun MeldAudioRoot(
                                 val endpoints by viewModel.outputEndpoints.collectAsStateWithLifecycle()
                                 val usbDevices by viewModel.usbHardwareDevices.collectAsStateWithLifecycle()
                                 val rootlessDspState by viewModel.rootlessDspState.collectAsStateWithLifecycle()
+                                val globalEnhancerState by viewModel.globalEnhancerState.collectAsStateWithLifecycle()
                                 val discoveredMusicApps by viewModel.discoveredMusicApps.collectAsStateWithLifecycle()
                                 val activeAudioSessions by viewModel.activeAudioSessions.collectAsStateWithLifecycle()
                                 ExtensionsScreen(
@@ -626,9 +648,14 @@ private fun MeldAudioRoot(
                                     endpoints = endpoints,
                                     usbDevices = usbDevices,
                                     rootlessState = rootlessDspState,
+                                    globalEnhancerState = globalEnhancerState,
                                     discoveredMusicApps = discoveredMusicApps,
                                     activeAudioSessions = activeAudioSessions,
+                                    canOpenSystemEffects = viewModel.canOpenSystemEffects,
                                     onToggleAllAppsUsbBridge = viewModel::setAllAppsUsbBridgeEnabled,
+                                    onToggleGlobalAllAppsHifi = viewModel::setGlobalAllAppsHifiEnabled,
+                                    onSelectGlobalDspPreset = viewModel::setGlobalDspPreset,
+                                    onSetGlobalPreampGainDb = viewModel::setGlobalPreampGainDb,
                                     onRefreshExtensions = viewModel::refreshExtensions,
                                     onOpenRootlessJamesDsp = viewModel::openRootlessJamesDsp,
                                     onDownloadRootlessJamesDsp = viewModel::openRootlessJamesDspDownload,
@@ -652,9 +679,12 @@ private fun MeldAudioRoot(
                                     isThermalThrottled = isThermalThrottled,
                                     onSetBitPerfect = viewModel::setBitPerfectMode,
                                     onSetAllAppsUsbBridge = viewModel::setAllAppsUsbBridgeEnabled,
+                                    onSetGlobalAllAppsHifi = viewModel::setGlobalAllAppsHifiEnabled,
                                     onSetBypassDspInBitPerfect = viewModel::setBypassDspInBitPerfect,
                                     onSetDsdOverPcm = viewModel::setDsdOverPcm,
                                     onSetGapless = viewModel::setGaplessPlayback,
+                                    onSetPauseOnUsbDetach = viewModel::setPauseOnUsbDetach,
+                                    onSetDuckOnAudioFocus = viewModel::setDuckOnAudioFocus,
                                     onSetUsbBuffer = viewModel::setUsbBufferPreset,
                                     onSetMediaVisualQuality = viewModel::setMediaVisualQuality,
                                     onSetBackgroundService = viewModel::setBackgroundServiceEnabled,

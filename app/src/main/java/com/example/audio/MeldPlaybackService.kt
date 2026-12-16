@@ -65,7 +65,9 @@ class MeldPlaybackService : MediaSessionService() {
         val preferredOutputDeviceId: Int?,
         val bitPerfectMode: Boolean,
         val targetSampleRate: com.example.data.model.TargetSampleRate,
-        val targetBitDepth: com.example.data.model.TargetBitDepth
+        val targetBitDepth: com.example.data.model.TargetBitDepth,
+        val pauseOnUsbDetach: Boolean,
+        val duckOnAudioFocus: Boolean
     )
 
     private fun DacSettings.toServiceAudioConfig(): ServiceAudioConfig = ServiceAudioConfig(
@@ -75,7 +77,9 @@ class MeldPlaybackService : MediaSessionService() {
         preferredOutputDeviceId = preferredOutputDeviceId,
         bitPerfectMode = bitPerfectMode,
         targetSampleRate = targetSampleRate,
-        targetBitDepth = targetBitDepth
+        targetBitDepth = targetBitDepth,
+        pauseOnUsbDetach = pauseOnUsbDetach,
+        duckOnAudioFocus = duckOnAudioFocus
     )
 
     private var mediaSession: MediaSession? = null
@@ -97,6 +101,7 @@ class MeldPlaybackService : MediaSessionService() {
     private var lastEffectiveDspBitDepthOption: Int = -1
     private var lastRequestedBitPerfect: Boolean = false
     private var lastKnownHwMaxRateHz: Int = 48000
+    private var lastDuckOnAudioFocus: Boolean? = null
     @Volatile
     private var runtimeRateCapHz: Int = 384000
 
@@ -467,6 +472,15 @@ class MeldPlaybackService : MediaSessionService() {
             loadControl.setBufferPreset(dac.usbBufferPreset)
             player.pauseAtEndOfMediaItems = false
             player.skipSilenceEnabled = false
+            player.setHandleAudioBecomingNoisy(dac.pauseOnUsbDetach)
+            if (lastDuckOnAudioFocus != dac.duckOnAudioFocus) {
+                lastDuckOnAudioFocus = dac.duckOnAudioFocus
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build()
+                player.setAudioAttributes(attrs, dac.duckOnAudioFocus)
+            }
 
             if (lastVisualHeightPx != dac.mediaVisualQuality.heightPx) {
                 lastVisualHeightPx = dac.mediaVisualQuality.heightPx

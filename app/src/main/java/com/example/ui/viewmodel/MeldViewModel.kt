@@ -33,6 +33,9 @@ import com.example.data.model.AudioTrackItem
 import com.example.data.model.DacSettings
 import com.example.data.model.DownloadStatus
 import com.example.data.model.FolderGroup
+import com.example.data.model.GlobalAudioEnhancerState
+import com.example.data.model.GlobalDspPreset
+import com.example.data.model.HalSystemDiagnostics
 import com.example.data.model.LibraryTab
 import com.example.data.model.MusicExtensionAppInfo
 import com.example.data.model.OutputEndpointCategory
@@ -52,6 +55,7 @@ import com.example.data.model.UiDesignStyle
 import com.example.data.model.UiIconStyle
 import com.example.data.model.UsbBufferPreset
 import com.example.data.model.UsbDacHardwareInfo
+import com.example.data.model.UsbHardwareVolumeState
 import com.example.data.repository.DownloadProgressState
 import com.example.data.repository.MusicLibraryRepository
 import com.google.common.util.concurrent.ListenableFuture
@@ -316,6 +320,13 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
     val rootlessDspState: StateFlow<RootlessJamesDspState> = extensionBridgeManager.rootlessState
     val discoveredMusicApps: StateFlow<List<MusicExtensionAppInfo>> = extensionBridgeManager.discoveredMusicApps
     val activeAudioSessions: StateFlow<List<ActiveAudioSessionInfo>> = extensionBridgeManager.activeAudioSessions
+    val globalEnhancerState: StateFlow<GlobalAudioEnhancerState> = app.globalAudioEnhancerManager.state
+    val usbHardwareVolume: StateFlow<UsbHardwareVolumeState> = usbDacManager.usbHardwareVolume
+    val halDiagnostics: StateFlow<HalSystemDiagnostics> = usbDacManager.halDiagnostics
+
+    val canOpenSystemEffects: Boolean by lazy { extensionBridgeManager.canOpenSystemAudioEffectsPanel() }
+    val canOpenSystemSoundSettings: Boolean by lazy { extensionBridgeManager.canOpenSystemSoundSettings() }
+    val canOpenDeveloperUsbSettings: Boolean by lazy { extensionBridgeManager.canOpenDeveloperUsbSettings() }
 
     val playlists: StateFlow<List<PlaylistWithCount>> = repo.playlistsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1345,6 +1356,18 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openSystemSoundSettings() {
+        if (!extensionBridgeManager.openSystemSoundSettings()) {
+            app.playbackError.value = "Unable to open Android Sound & Vibration settings."
+        }
+    }
+
+    fun openDeveloperUsbSettings() {
+        if (!extensionBridgeManager.openDeveloperUsbSettings()) {
+            app.playbackError.value = "Developer Options are not enabled or accessible on this device."
+        }
+    }
+
     fun launchMusicApp(packageName: String) {
         if (!extensionBridgeManager.launchMusicApp(packageName)) {
             app.playbackError.value = "App ($packageName) is not installed on this device."
@@ -1434,6 +1457,49 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setGaplessPlayback(enabled: Boolean) {
         updateDacSettingFast { it.copy(gaplessPlayback = enabled) }
+    }
+
+    fun setGlobalAllAppsHifiEnabled(enabled: Boolean) {
+        updateDacSettingFast { it.copy(globalAllAppsHifiEnabled = enabled) }
+    }
+
+    fun setGlobalDspPreset(preset: GlobalDspPreset) {
+        updateDacSettingFast { it.copy(globalDspPreset = preset) }
+    }
+
+    fun setGlobalPreampGainDb(gainDb: Float) {
+        val clamped = gainDb.coerceIn(-6.0f, 6.0f)
+        updateDacSettingFast { it.copy(globalPreampGainDb = clamped) }
+    }
+
+    fun setAutoRequestUsbPermission(enabled: Boolean) {
+        updateDacSettingFast { it.copy(autoRequestUsbPermission = enabled) }
+    }
+
+    fun setSyncSystemVolumeWithDac(enabled: Boolean) {
+        updateDacSettingFast { it.copy(syncSystemVolumeWithDac = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            usbDacManager.refreshHalAndVolumeDiagnosticsSync()
+        }
+    }
+
+    fun setPauseOnUsbDetach(enabled: Boolean) {
+        updateDacSettingFast { it.copy(pauseOnUsbDetach = enabled) }
+    }
+
+    fun setDuckOnAudioFocus(enabled: Boolean) {
+        updateDacSettingFast { it.copy(duckOnAudioFocus = enabled) }
+    }
+
+    fun setUsbHardwareVolumePercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        updateDacSettingFast { it.copy(usbHardwareVolumePercent = clamped) }
+        usbDacManager.applyUsbHardwareVolumePercent(clamped, dacSettings.value.syncSystemVolumeWithDac)
+    }
+
+    fun setUsbHardwareMuted(muted: Boolean) {
+        updateDacSettingFast { it.copy(usbHardwareMuted = muted) }
+        usbDacManager.applyUsbHardwareMute(muted, dacSettings.value.syncSystemVolumeWithDac)
     }
 
     fun setMediaVisualQuality(quality: com.example.data.model.MediaVisualQuality) {

@@ -5,11 +5,13 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AnimationProfile
 import com.example.data.model.DacSettings
+import com.example.data.model.GlobalDspPreset
 import com.example.data.model.MediaVisualQuality
 import com.example.data.model.TargetBitDepth
 import com.example.data.model.TargetSampleRate
@@ -54,6 +56,15 @@ class PreferencesRepository(private val context: Context) {
         val LIQUID_GLASS_EFFECTS_ENABLED = booleanPreferencesKey("liquid_glass_effects_enabled")
         val ONE_UI_VIEWING_HEADER_ENABLED = booleanPreferencesKey("one_ui_viewing_header_enabled")
         val PERFORMANCE_TURBO_ENABLED = booleanPreferencesKey("performance_turbo_enabled")
+        val GLOBAL_ALL_APPS_HIFI_ENABLED = booleanPreferencesKey("global_all_apps_hifi_enabled")
+        val GLOBAL_DSP_PRESET = stringPreferencesKey("global_dsp_preset")
+        val GLOBAL_PREAMP_GAIN_DB = floatPreferencesKey("global_preamp_gain_db")
+        val AUTO_REQUEST_USB_PERMISSION = booleanPreferencesKey("auto_request_usb_permission")
+        val SYNC_SYSTEM_VOLUME_WITH_DAC = booleanPreferencesKey("sync_system_volume_with_dac")
+        val PAUSE_ON_USB_DETACH = booleanPreferencesKey("pause_on_usb_detach")
+        val DUCK_ON_AUDIO_FOCUS = booleanPreferencesKey("duck_on_audio_focus")
+        val USB_HARDWARE_VOLUME_PERCENT = intPreferencesKey("usb_hardware_volume_percent")
+        val USB_HARDWARE_MUTED = booleanPreferencesKey("usb_hardware_muted")
         val SAVED_FOLDER_TREES = stringPreferencesKey("saved_folder_tree_uris")
         val PLAYBACK_POSITIONS = stringPreferencesKey("playback_positions_json")
     }
@@ -149,7 +160,16 @@ class PreferencesRepository(private val context: Context) {
             dynamicPillEnabled = prefs[Keys.DYNAMIC_PILL_ENABLED] ?: true,
             liquidGlassEffectsEnabled = prefs[Keys.LIQUID_GLASS_EFFECTS_ENABLED] ?: true,
             oneUiViewingHeaderEnabled = prefs[Keys.ONE_UI_VIEWING_HEADER_ENABLED] ?: true,
-            performanceTurboEnabled = prefs[Keys.PERFORMANCE_TURBO_ENABLED] ?: true
+            performanceTurboEnabled = prefs[Keys.PERFORMANCE_TURBO_ENABLED] ?: true,
+            globalAllAppsHifiEnabled = prefs[Keys.GLOBAL_ALL_APPS_HIFI_ENABLED] ?: true,
+            globalDspPreset = GlobalDspPreset.fromKey(prefs[Keys.GLOBAL_DSP_PRESET]),
+            globalPreampGainDb = (prefs[Keys.GLOBAL_PREAMP_GAIN_DB] ?: 0.0f).coerceIn(-6.0f, 6.0f),
+            autoRequestUsbPermission = prefs[Keys.AUTO_REQUEST_USB_PERMISSION] ?: true,
+            syncSystemVolumeWithDac = prefs[Keys.SYNC_SYSTEM_VOLUME_WITH_DAC] ?: true,
+            pauseOnUsbDetach = prefs[Keys.PAUSE_ON_USB_DETACH] ?: true,
+            duckOnAudioFocus = prefs[Keys.DUCK_ON_AUDIO_FOCUS] ?: true,
+            usbHardwareVolumePercent = (prefs[Keys.USB_HARDWARE_VOLUME_PERCENT] ?: 100).coerceIn(0, 100),
+            usbHardwareMuted = prefs[Keys.USB_HARDWARE_MUTED] ?: false
         )
     }
 
@@ -233,6 +253,33 @@ class PreferencesRepository(private val context: Context) {
             }
             if (updated.performanceTurboEnabled != current.performanceTurboEnabled) {
                 prefs[Keys.PERFORMANCE_TURBO_ENABLED] = updated.performanceTurboEnabled
+            }
+            if (updated.globalAllAppsHifiEnabled != current.globalAllAppsHifiEnabled) {
+                prefs[Keys.GLOBAL_ALL_APPS_HIFI_ENABLED] = updated.globalAllAppsHifiEnabled
+            }
+            if (updated.globalDspPreset != current.globalDspPreset) {
+                prefs[Keys.GLOBAL_DSP_PRESET] = updated.globalDspPreset.key
+            }
+            if (updated.globalPreampGainDb != current.globalPreampGainDb) {
+                prefs[Keys.GLOBAL_PREAMP_GAIN_DB] = updated.globalPreampGainDb.coerceIn(-6.0f, 6.0f)
+            }
+            if (updated.autoRequestUsbPermission != current.autoRequestUsbPermission) {
+                prefs[Keys.AUTO_REQUEST_USB_PERMISSION] = updated.autoRequestUsbPermission
+            }
+            if (updated.syncSystemVolumeWithDac != current.syncSystemVolumeWithDac) {
+                prefs[Keys.SYNC_SYSTEM_VOLUME_WITH_DAC] = updated.syncSystemVolumeWithDac
+            }
+            if (updated.pauseOnUsbDetach != current.pauseOnUsbDetach) {
+                prefs[Keys.PAUSE_ON_USB_DETACH] = updated.pauseOnUsbDetach
+            }
+            if (updated.duckOnAudioFocus != current.duckOnAudioFocus) {
+                prefs[Keys.DUCK_ON_AUDIO_FOCUS] = updated.duckOnAudioFocus
+            }
+            if (updated.usbHardwareVolumePercent != current.usbHardwareVolumePercent) {
+                prefs[Keys.USB_HARDWARE_VOLUME_PERCENT] = updated.usbHardwareVolumePercent.coerceIn(0, 100)
+            }
+            if (updated.usbHardwareMuted != current.usbHardwareMuted) {
+                prefs[Keys.USB_HARDWARE_MUTED] = updated.usbHardwareMuted
             }
         }
         return committed

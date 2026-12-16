@@ -23,9 +23,11 @@ import android.os.Looper
 import androidx.annotation.RequiresApi
 import com.example.data.model.ActiveOutputRoute
 import com.example.data.model.AudioOutputEndpoint
+import com.example.data.model.HalSystemDiagnostics
 import com.example.data.model.HeadphoneTransport
 import com.example.data.model.OutputEndpointCategory
 import com.example.data.model.UsbDacHardwareInfo
+import com.example.data.model.UsbHardwareVolumeState
 import com.example.data.model.UsbInterfaceDescriptorInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +56,12 @@ class UsbDacManager(private val context: Context) {
             val uac2ClockIds: List<Int> = emptyList(),
             val maxChannels: Int = 2,
             val uac2ClockAcInterfaceMap: Map<Int, Int> = emptyMap(),
-            val usedAlsaFallback: Boolean = false
+            val usedAlsaFallback: Boolean = false,
+            val uacFeatureUnitId: Int = 0,
+            val uacFeatureAcInterfaceId: Int = 0,
+            val hasHardwareVolumeControl: Boolean = false,
+            val hasHardwareMuteControl: Boolean = false,
+            val isUac2FeatureUnit: Boolean = false
         )
 
         data class AlsaPlaybackCapabilities(
@@ -185,12 +192,19 @@ class UsbDacManager(private val context: Context) {
             var sawInterfaceHeader = false
             var currentIfClass = -1
             var currentIfSubClass = -1
+            var currentIfProtocol = 0
             var currentIfId = 0
             var currentAltSetting = 0
             val altGroups = linkedMapOf<Long, StreamingAltCapabilities>()
             val unclassifiedRates = linkedSetOf<Int>()
             val unclassifiedBits = linkedSetOf<Int>()
             var unclassifiedMaxCh = 2
+
+            var featureUnitId = 0
+            var featureAcInterfaceId = 0
+            var hasFeatureVolume = false
+            var hasFeatureMute = false
+            var featureIsUac2 = false
 
             fun currentStreamingGroup(): StreamingAltCapabilities? {
                 if (!sawInterfaceHeader || currentIfSubClass != 2) return null
@@ -213,6 +227,7 @@ class UsbDacManager(private val context: Context) {
                     currentAltSetting = raw[offset + 3].toInt() and 0xFF
                     currentIfClass = raw[offset + 5].toInt() and 0xFF
                     currentIfSubClass = raw[offset + 6].toInt() and 0xFF
+                    currentIfProtocol = raw[offset + 7].toInt() and 0xFF
                 } else if (descType == 0x05 && len >= 7) {
                     // Standard Endpoint Descriptor
                     if (currentIfClass == UsbConstants.USB_CLASS_AUDIO && currentIfSubClass == 2) {
@@ -270,6 +285,40 @@ class UsbDacManager(private val context: Context) {
                             if (multId > 0) {
                                 selectorInputClockIds.add(multId)
                                 clockAcIfMap.putIfAbsent(multId, currentIfId)
+                            }
+                        }
+                        // UAC 1.0 & UAC 2.0 Feature Unit (0x06): Mute & Volume control discovery
+                        if (subType == 0x06 && len >= 7) {
+                            val unitId = raw[offset + 3].toInt() and 0xFF
+                            var unitMute = false
+                            var unitVol = false
+                            val isUac2Unit = currentIfProtocol == 0x20
+                            if (isUac2Unit && len >= 10) {
+                                val ch0 = read32Le(raw, offset + 5)
+                                val ch1 = if (len >= 14) read32Le(raw, offset + 9) else 0
+                                val combined = ch0 or ch1
+                                unitMute = (combined and 0x03) != 0
+                                unitVol = (combined and 0x0C) != 0
+                            } else if (!isUac2Unit && len >= 7) {
+                                val bControlSize = raw[offset + 5].toInt() and 0xFF
+                                if (bControlSize in 1..4 && offset + 6 < offset + len) {
+                                    val ch0 = raw[offset + 6].toInt() and 0xFF
+                                    val ch1 = if (offset + 6 + bControlSize < offset + len) {
+                                        raw[offset + 6 + bControlSize].toInt() and 0xFF
+                                    } else 0
+                                    val combined = ch0 or ch1
+                                    unitMute = (combined and 0x01) != 0
+                                    unitVol = (combined and 0x02) != 0
+                                }
+                            }
+                            if (unitId > 0 && ((unitVol || unitMute) || featureUnitId == 0)) {
+                                if (!hasFeatureVolume || unitVol) {
+                                    featureUnitId = unitId
+                                    featureAcInterfaceId = currentIfId
+                                    hasFeatureVolume = hasFeatureVolume || unitVol
+                                    hasFeatureMute = hasFeatureMute || unitMute
+                                    featureIsUac2 = isUac2Unit
+                                }
                             }
                         }
                     }
@@ -391,7 +440,12 @@ class UsbDacManager(private val context: Context) {
                 bitResolutions = bits.sorted(),
                 uac2ClockIds = orderedClocks.toList(),
                 maxChannels = maxChannels,
-                uac2ClockAcInterfaceMap = clockAcIfMap
+                uac2ClockAcInterfaceMap = clockAcIfMap,
+                uacFeatureUnitId = featureUnitId,
+                uacFeatureAcInterfaceId = featureAcInterfaceId,
+                hasHardwareVolumeControl = hasFeatureVolume,
+                hasHardwareMuteControl = hasFeatureMute,
+                isUac2FeatureUnit = featureIsUac2
             )
         }
 
@@ -581,6 +635,12 @@ class UsbDacManager(private val context: Context) {
 
     private val _routeEpoch = MutableStateFlow(0L)
     val routeEpoch: StateFlow<Long> = _routeEpoch.asStateFlow()
+
+    private val _usbHardwareVolume = MutableStateFlow(UsbHardwareVolumeState())
+    val usbHardwareVolume: StateFlow<UsbHardwareVolumeState> = _usbHardwareVolume.asStateFlow()
+
+    private val _halDiagnostics = MutableStateFlow(HalSystemDiagnostics())
+    val halDiagnostics: StateFlow<HalSystemDiagnostics> = _halDiagnostics.asStateFlow()
 
     var onUsbDeviceAttachedCallback: ((UsbDevice?) -> Unit)? = null
     var onUsbDeviceDetachedCallback: ((UsbDevice) -> Unit)? = null
@@ -792,12 +852,14 @@ class UsbDacManager(private val context: Context) {
         scope.launch {
             refreshUsbHardwareDevicesSync()
             refreshEndpointsSync()
+            refreshHalAndVolumeDiagnosticsSync()
         }
     }
 
     fun refreshAllSync() {
         refreshUsbHardwareDevicesSync()
         refreshEndpointsSync()
+        refreshHalAndVolumeDiagnosticsSync()
     }
 
     fun scanAndRequestUsbPermissions() {
@@ -1156,7 +1218,13 @@ class UsbDacManager(private val context: Context) {
                             claimedInterfaceId = claimedIntfId,
                             uacDetectedSampleRates = uacParsed.sampleRates,
                             uacBitResolutions = uacParsed.bitResolutions,
-                            interfaces = interfaces
+                            interfaces = interfaces,
+                            hasHardwareVolumeControl = uacParsed.hasHardwareVolumeControl,
+                            hasHardwareMuteControl = uacParsed.hasHardwareMuteControl,
+                            uacFeatureUnitId = uacParsed.uacFeatureUnitId,
+                            uacFeatureAcInterfaceId = uacParsed.uacFeatureAcInterfaceId,
+                            isUac2FeatureUnit = uacParsed.isUac2FeatureUnit,
+                            usedAlsaFallback = uacParsed.usedAlsaFallback
                         )
                     }
                 _usbHardwareDevices.value = list
@@ -1279,6 +1347,11 @@ class UsbDacManager(private val context: Context) {
         val bits = linkedSetOf<Int>()
         var maxChannels = 2
         var usedAlsa = false
+        var featureUnitId = 0
+        var featureAcIfId = 0
+        var hasHwVol = false
+        var hasHwMute = false
+        var isUac2Fu = false
         val defaultAcInterfaceId = collectDeviceInterfaces(device)
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO && it.interfaceSubclass == 1 }
             ?.id ?: 0
@@ -1306,6 +1379,11 @@ class UsbDacManager(private val context: Context) {
             rates.addAll(parsedRaw.sampleRates)
             bits.addAll(parsedRaw.bitResolutions)
             maxChannels = parsedRaw.maxChannels
+            featureUnitId = parsedRaw.uacFeatureUnitId
+            featureAcIfId = parsedRaw.uacFeatureAcInterfaceId
+            hasHwVol = parsedRaw.hasHardwareVolumeControl
+            hasHwMute = parsedRaw.hasHardwareMuteControl
+            isUac2Fu = parsedRaw.isUac2FeatureUnit
 
             // Query UAC 2.0 hardware clock ranges via USB Host controlTransfer (GET_RANGE -> ALSA -> GET_CUR fallback)
             var gotUac2RangeRates = false
@@ -1394,7 +1472,12 @@ class UsbDacManager(private val context: Context) {
             sampleRates = rates.sorted(),
             bitResolutions = bits.sorted(),
             maxChannels = maxChannels,
-            usedAlsaFallback = usedAlsa
+            usedAlsaFallback = usedAlsa,
+            uacFeatureUnitId = featureUnitId,
+            uacFeatureAcInterfaceId = featureAcIfId,
+            hasHardwareVolumeControl = hasHwVol,
+            hasHardwareMuteControl = hasHwMute,
+            isUac2FeatureUnit = isUac2Fu
         )
     }
 
@@ -1415,6 +1498,286 @@ class UsbDacManager(private val context: Context) {
             )
         } catch (_: Throwable) {
             -1
+        }
+    }
+
+    fun refreshHalAndVolumeDiagnosticsSync() {
+        val am = audioManager ?: return
+        val hw = _usbHardwareDevices.value.firstOrNull()
+        val halRate = runCatching {
+            am.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+        }.getOrNull() ?: 48000
+        val halFrames = runCatching {
+            am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull()
+        }.getOrNull() ?: 0
+        val curVol = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(10)
+        val maxVol = runCatching { am.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15).coerceAtLeast(1)
+        val streamMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { am.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+        } else {
+            curVol == 0
+        }
+        val audioModeLabel = when (runCatching { am.mode }.getOrDefault(AudioManager.MODE_NORMAL)) {
+            AudioManager.MODE_RINGTONE -> "RINGTONE"
+            AudioManager.MODE_IN_CALL -> "IN_CALL"
+            AudioManager.MODE_IN_COMMUNICATION -> "IN_COMMUNICATION"
+            else -> "NORMAL (MEDIA)"
+        }
+        val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrDefault(emptyArray())
+        val wiredConnected = outputs.any { isAuxWiredDevice(it) }
+        val btConnected = outputs.any { isBluetoothHeadphoneDevice(it) }
+
+        _halDiagnostics.value = HalSystemDiagnostics(
+            halOutputSampleRateHz = halRate,
+            halFramesPerBuffer = halFrames,
+            mediaStreamVolume = curVol,
+            mediaStreamMaxVolume = maxVol,
+            mediaStreamMuted = streamMuted,
+            audioModeLabel = audioModeLabel,
+            musicActive = runCatching { am.isMusicActive }.getOrDefault(false),
+            wiredHeadsetConnected = wiredConnected,
+            bluetoothA2dpConnected = btConnected,
+            supportsAudioMixerAttributesApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        )
+
+        var uacVolSupported = hw?.hasHardwareVolumeControl == true && hw.hasPermission
+        var uacMuteSupported = hw?.hasHardwareMuteControl == true && hw.hasPermission
+        var effectivePercent = ((curVol.toFloat() / maxVol.toFloat()) * 100f).toInt().coerceIn(0, 100)
+        var effectiveMuted = streamMuted
+        var minDbLabel = "-64.0 dB"
+        var maxDbLabel = "0.0 dB"
+        var curDbLabel = formatUacDb((effectivePercent - 100) * 64 / 100)
+        var sourceLabel = if (hw != null) "Android Media USB Volume" else "Android Media Volume"
+
+        if (hw != null && hw.hasPermission && hw.uacFeatureUnitId > 0) {
+            val usbDev = usbManager?.deviceList?.get(hw.deviceKey)
+            if (usbDev != null) {
+                val uacVolResult = readUacVolumeRangeAndCurrent(usbDev, hw)
+                if (uacVolResult != null) {
+                    uacVolSupported = uacVolResult.volumeReadable
+                    uacMuteSupported = uacVolResult.muteReadable
+                    if (uacVolResult.volumeReadable) {
+                        effectivePercent = uacVolResult.percent
+                        minDbLabel = uacVolResult.minDbLabel
+                        maxDbLabel = uacVolResult.maxDbLabel
+                        curDbLabel = uacVolResult.curDbLabel
+                        sourceLabel = "USB UAC Hardware Feature Unit #${hw.uacFeatureUnitId}"
+                    }
+                    if (uacVolResult.muteReadable) {
+                        effectiveMuted = uacVolResult.muted
+                    }
+                }
+            }
+        }
+
+        _usbHardwareVolume.value = UsbHardwareVolumeState(
+            deviceKey = hw?.deviceKey.orEmpty(),
+            hasUacHardwareVolume = uacVolSupported,
+            hasUacHardwareMute = uacMuteSupported,
+            volumePercent = effectivePercent,
+            isMuted = effectiveMuted,
+            minDbLabel = minDbLabel,
+            maxDbLabel = maxDbLabel,
+            currentDbLabel = curDbLabel,
+            systemMediaVolume = curVol,
+            systemMediaMaxVolume = maxVol,
+            isSystemMuted = streamMuted,
+            controlSourceLabel = sourceLabel
+        )
+    }
+
+    private data class UacVolumeProbeResult(
+        val volumeReadable: Boolean,
+        val muteReadable: Boolean,
+        val percent: Int,
+        val muted: Boolean,
+        val minDbLabel: String,
+        val maxDbLabel: String,
+        val curDbLabel: String,
+        val rawMin: Int,
+        val rawMax: Int
+    )
+
+    private fun readUacVolumeRangeAndCurrent(
+        device: UsbDevice,
+        hw: UsbDacHardwareInfo
+    ): UacVolumeProbeResult? {
+        val manager = usbManager ?: return null
+        val conn = runCatching { manager.openDevice(device) }.getOrNull() ?: return null
+        return try {
+            val wIndex = (hw.uacFeatureUnitId shl 8) or (hw.uacFeatureAcInterfaceId and 0xFF)
+            var minRaw = -16384 // -64 dB in 1/256 dB
+            var maxRaw = 0
+            var curRaw = 0
+            var volOk = false
+            val buf2 = ByteArray(2)
+
+            val tryChannels = intArrayOf(0x0200, 0x0201)
+            for (wValue in tryChannels) {
+                if (hw.isUac2FeatureUnit) {
+                    val rangeBuf = ByteArray(8)
+                    val rLen = conn.controlTransfer(0xA1, 0x02, wValue, wIndex, rangeBuf, rangeBuf.size, 300)
+                    val cLen = conn.controlTransfer(0xA1, 0x01, wValue, wIndex, buf2, buf2.size, 300)
+                    if (rLen >= 6 && cLen >= 2) {
+                        minRaw = (rangeBuf[2].toInt() and 0xFF) or (rangeBuf[3].toInt() shl 8)
+                        maxRaw = (rangeBuf[4].toInt() and 0xFF) or (rangeBuf[5].toInt() shl 8)
+                        curRaw = (buf2[0].toInt() and 0xFF) or (buf2[1].toInt() shl 8)
+                        volOk = maxRaw > minRaw
+                        if (volOk) break
+                    }
+                } else {
+                    val minLen = conn.controlTransfer(0xA1, 0x82, wValue, wIndex, buf2, 2, 300)
+                    val minVal = (buf2[0].toInt() and 0xFF) or (buf2[1].toInt() shl 8)
+                    val maxLen = conn.controlTransfer(0xA1, 0x83, wValue, wIndex, buf2, 2, 300)
+                    val maxVal = (buf2[0].toInt() and 0xFF) or (buf2[1].toInt() shl 8)
+                    val curLen = conn.controlTransfer(0xA1, 0x81, wValue, wIndex, buf2, 2, 300)
+                    val curVal = (buf2[0].toInt() and 0xFF) or (buf2[1].toInt() shl 8)
+                    if (minLen >= 2 && maxLen >= 2 && curLen >= 2 && maxVal > minVal) {
+                        minRaw = minVal
+                        maxRaw = maxVal
+                        curRaw = curVal
+                        volOk = true
+                        break
+                    }
+                }
+            }
+
+            var muteOk = false
+            var muted = false
+            val buf1 = ByteArray(1)
+            val mReq = if (hw.isUac2FeatureUnit) 0x01 else 0x81
+            if (conn.controlTransfer(0xA1, mReq, 0x0100, wIndex, buf1, 1, 300) >= 1) {
+                muteOk = true
+                muted = (buf1[0].toInt() and 0xFF) != 0
+            } else if (conn.controlTransfer(0xA1, mReq, 0x0101, wIndex, buf1, 1, 300) >= 1) {
+                muteOk = true
+                muted = (buf1[0].toInt() and 0xFF) != 0
+            }
+
+            val pct = if (volOk && maxRaw > minRaw) {
+                (((curRaw - minRaw).toFloat() / (maxRaw - minRaw).toFloat()) * 100f).toInt().coerceIn(0, 100)
+            } else 100
+
+            UacVolumeProbeResult(
+                volumeReadable = volOk,
+                muteReadable = muteOk,
+                percent = pct,
+                muted = muted,
+                minDbLabel = formatUacRaw256Db(minRaw),
+                maxDbLabel = formatUacRaw256Db(maxRaw),
+                curDbLabel = formatUacRaw256Db(curRaw),
+                rawMin = minRaw,
+                rawMax = maxRaw
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { conn.close() }
+        }
+    }
+
+    private fun formatUacDb(db: Int): String = String.format(Locale.US, "%+.1f dB", db.toFloat())
+
+    private fun formatUacRaw256Db(rawSigned16: Int): String {
+        val db = rawSigned16 / 256.0
+        return String.format(Locale.US, "%.1f dB", db)
+    }
+
+    fun applyUsbHardwareVolumePercent(
+        percent: Int,
+        syncSystemMediaVolume: Boolean
+    ) {
+        val clamped = percent.coerceIn(0, 100)
+        scope.launch {
+            val am = audioManager
+            val hw = _usbHardwareDevices.value.firstOrNull()
+            var wroteUac = false
+
+            if (hw != null && hw.hasPermission && hw.uacFeatureUnitId > 0) {
+                val dev = usbManager?.deviceList?.get(hw.deviceKey)
+                if (dev != null) {
+                    val range = readUacVolumeRangeAndCurrent(dev, hw)
+                    if (range != null && range.volumeReadable && range.rawMax > range.rawMin) {
+                        val targetRaw = range.rawMin + ((range.rawMax - range.rawMin) * clamped / 100)
+                        val payload = byteArrayOf((targetRaw and 0xFF).toByte(), ((targetRaw ushr 8) and 0xFF).toByte())
+                        val wIndex = (hw.uacFeatureUnitId shl 8) or (hw.uacFeatureAcInterfaceId and 0xFF)
+                        val conn = runCatching { usbManager.openDevice(dev) }.getOrNull()
+                        if (conn != null) {
+                            try {
+                                val r0 = conn.controlTransfer(0x21, 0x01, 0x0200, wIndex, payload, 2, 300)
+                                val r1 = conn.controlTransfer(0x21, 0x01, 0x0201, wIndex, payload, 2, 300)
+                                val r2 = conn.controlTransfer(0x21, 0x01, 0x0202, wIndex, payload, 2, 300)
+                                wroteUac = r0 >= 0 || r1 >= 0 || r2 >= 0
+                            } catch (_: Throwable) {
+                            } finally {
+                                runCatching { conn.close() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (am != null && (syncSystemMediaVolume || !wroteUac)) {
+                runCatching {
+                    val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val targetIdx = ((clamped / 100f) * maxVol).toInt().coerceIn(0, maxVol)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+                }
+            }
+
+            refreshHalAndVolumeDiagnosticsSync()
+            _lastEventLog.value = if (wroteUac) {
+                "USB DAC UAC Hardware Gain set to $clamped%"
+            } else {
+                "Media USB Volume set to $clamped%"
+            }
+        }
+    }
+
+    fun applyUsbHardwareMute(
+        muted: Boolean,
+        syncSystemMediaVolume: Boolean
+    ) {
+        scope.launch {
+            val am = audioManager
+            val hw = _usbHardwareDevices.value.firstOrNull()
+            var wroteUacMute = false
+
+            if (hw != null && hw.hasPermission && hw.uacFeatureUnitId > 0) {
+                val dev = usbManager?.deviceList?.get(hw.deviceKey)
+                if (dev != null) {
+                    val payload = byteArrayOf(if (muted) 1 else 0)
+                    val wIndex = (hw.uacFeatureUnitId shl 8) or (hw.uacFeatureAcInterfaceId and 0xFF)
+                    val conn = runCatching { usbManager.openDevice(dev) }.getOrNull()
+                    if (conn != null) {
+                        try {
+                            val r0 = conn.controlTransfer(0x21, 0x01, 0x0100, wIndex, payload, 1, 300)
+                            val r1 = conn.controlTransfer(0x21, 0x01, 0x0101, wIndex, payload, 1, 300)
+                            wroteUacMute = r0 >= 0 || r1 >= 0
+                        } catch (_: Throwable) {
+                        } finally {
+                            runCatching { conn.close() }
+                        }
+                    }
+                }
+            }
+
+            if (am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (syncSystemMediaVolume || !wroteUacMute)) {
+                runCatching {
+                    am.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE,
+                        0
+                    )
+                }
+            }
+
+            refreshHalAndVolumeDiagnosticsSync()
+            _lastEventLog.value = if (muted) {
+                if (wroteUacMute) "USB DAC Hardware Muted" else "Media USB Audio Muted"
+            } else {
+                if (wroteUacMute) "USB DAC Hardware Unmuted" else "Media USB Audio Unmuted"
+            }
         }
     }
 

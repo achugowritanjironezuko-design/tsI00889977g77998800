@@ -16,6 +16,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.audio.GlobalAudioEnhancerManager
 import com.example.audio.ReferenceToneGenerator
 import com.example.audio.UsbAudioDetectionService
 import com.example.audio.UsbDacManager
@@ -24,7 +25,13 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesRepository
 import com.example.data.repository.MusicLibraryRepository
 import com.example.data.repository.TrackDownloadManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import java.io.File
@@ -76,9 +83,13 @@ class MeldAudioApp : Application(), ImageLoaderFactory {
     val extensionBridgeManager: UsbExtensionBridgeManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         UsbExtensionBridgeManager(this)
     }
+    val globalAudioEnhancerManager: GlobalAudioEnhancerManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        GlobalAudioEnhancerManager()
+    }
     val referenceToneGenerator: ReferenceToneGenerator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         ReferenceToneGenerator(usbDacManager)
     }
+    private val appAudioScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val sharedHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -157,7 +168,39 @@ class MeldAudioApp : Application(), ImageLoaderFactory {
             extensionBridgeManager.startMonitoring()
             bindUsbAudioDetectionService()
         }
+        startGlobalAudioEnhancerSync()
         registerThermalGuard()
+    }
+
+    private data class GlobalDspConfigSlice(
+        val enabled: Boolean,
+        val preset: com.example.data.model.GlobalDspPreset,
+        val preampDb: Float,
+        val bypassedForBitPerfect: Boolean
+    )
+
+    private fun startGlobalAudioEnhancerSync() {
+        appAudioScope.launch {
+            preferencesRepository.dacSettings
+                .map { s ->
+                    GlobalDspConfigSlice(
+                        enabled = s.globalAllAppsHifiEnabled,
+                        preset = s.globalDspPreset,
+                        preampDb = s.globalPreampGainDb,
+                        bypassedForBitPerfect = s.bitPerfectMode && s.bypassDspInBitPerfect
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { cfg ->
+                    globalAudioEnhancerManager.applySettings(
+                        enabled = cfg.enabled,
+                        preset = cfg.preset,
+                        preampGainDb = cfg.preampDb,
+                        bypassedForBitPerfect = cfg.bypassedForBitPerfect,
+                        sessionId = 0
+                    )
+                }
+        }
     }
 
     private fun registerThermalGuard() {

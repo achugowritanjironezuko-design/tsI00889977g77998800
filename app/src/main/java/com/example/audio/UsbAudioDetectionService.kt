@@ -323,12 +323,23 @@ class UsbAudioDetectionService : Service() {
 
         if (manager.hasPermission(device)) {
             enableExclusiveBitPerfectRouting(device)
-        } else if (autoRequestPermission && promptedDeviceKeys.add(device.deviceName)) {
-            updateStatusAndNotification(
-                active = true,
-                summary = "Requesting USB permission for ${device.productName ?: "USB DAC"}..."
-            )
-            dacManager.requestUsbPermission(device.deviceName)
+        } else if (autoRequestPermission) {
+            serviceScope.launch {
+                val allowAuto = runCatching { app.preferencesRepository.dacSettings.first().autoRequestUsbPermission }
+                    .getOrDefault(true)
+                if (allowAuto && promptedDeviceKeys.add(device.deviceName)) {
+                    updateStatusAndNotification(
+                        active = true,
+                        summary = "Requesting USB permission for ${device.productName ?: "USB DAC"}..."
+                    )
+                    dacManager.requestUsbPermission(device.deviceName)
+                } else {
+                    updateStatusAndNotification(
+                        active = true,
+                        summary = "USB DAC detected (${device.productName ?: "UAC"}) • Tap Grant USB Access to inspect UAC"
+                    )
+                }
+            }
         }
     }
 
@@ -370,6 +381,15 @@ class UsbAudioDetectionService : Service() {
                     enableBitPerfectMixer = useBitPerfect
                 )
 
+                if (currentDac.usbHardwareMuted) {
+                    dacManager.applyUsbHardwareMute(true, currentDac.syncSystemVolumeWithDac)
+                } else if (currentDac.usbHardwareVolumePercent in 0..99) {
+                    dacManager.applyUsbHardwareVolumePercent(
+                        percent = currentDac.usbHardwareVolumePercent,
+                        syncSystemMediaVolume = currentDac.syncSystemVolumeWithDac
+                    )
+                }
+
                 app.preferencesRepository.updateDacSettings { settings ->
                     settings.copy(
                         bitPerfectMode = useBitPerfect,
@@ -389,7 +409,7 @@ class UsbAudioDetectionService : Service() {
                 val routeDetail = when {
                     bitPerfectLocked -> "Bit-Perfect Exclusive Routing active for $label"
                     useBitPerfect -> "Direct Exclusive USB Audio Routing active for $label"
-                    else -> "Exclusive USB Host + Shared RootlessJamesDSP Bridge active for $label"
+                    else -> "Shared USB HAL + Global Hi-Fi Audio active for YT, Music & all apps ($label)"
                 }
                 updateStatusAndNotification(active = true, summary = routeDetail)
                 dacManager.appendEventLog(routeDetail)

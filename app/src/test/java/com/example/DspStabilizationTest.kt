@@ -451,5 +451,43 @@ class DspStabilizationTest {
             UsbDacManager.mergeEndpointProductName("USB-C headset", "Portronics iKonnect C Pro")
         )
     }
-}
 
+    @Test
+    fun `uac feature unit parsing global hifi dsp presets and youtube extension defaults work cleanly`() {
+        // Synthetic AC interface (intf 0) with a UAC1 Feature Unit (subType=0x06, unitId=0x05, sourceId=1, controlSize=1, bmaControls[0]=0x03 Mute+Vol)
+        val rawWithFeatureUnit = byteArrayOf(
+            0x09, 0x04, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00,
+            0x09, 0x24, 0x06, 0x05, 0x01, 0x01, 0x03, 0x02, 0x00
+        )
+        val fuProbe = UsbDacManager.parseRawUacDescriptorBytes(rawWithFeatureUnit)
+        assertEquals(5, fuProbe.uacFeatureUnitId)
+        assertEquals(0, fuProbe.uacFeatureAcInterfaceId)
+        assertTrue(fuProbe.hasHardwareMuteControl)
+        assertTrue(fuProbe.hasHardwareVolumeControl)
+        assertFalse(fuProbe.isUac2FeatureUnit)
+
+        // Verify all GlobalDspPreset curves and interpolation
+        com.example.data.model.GlobalDspPreset.entries.forEach { preset ->
+            assertEquals(10, preset.eqGainsDb.size)
+            val lowGain = com.example.audio.GlobalAudioEnhancerManager.interpolatePresetGainDb(preset.eqGainsDb, 20.0)
+            val midGain = com.example.audio.GlobalAudioEnhancerManager.interpolatePresetGainDb(preset.eqGainsDb, 1500.0)
+            val highGain = com.example.audio.GlobalAudioEnhancerManager.interpolatePresetGainDb(preset.eqGainsDb, 20000.0)
+            assertFalse(lowGain.isNaN())
+            assertFalse(midGain.isNaN())
+            assertFalse(highGain.isNaN())
+        }
+
+        // Verify YouTube, YT Music, Samsung Music constants and new USB settings defaults
+        assertEquals("com.google.android.youtube", UsbExtensionBridgeManager.YOUTUBE_PACKAGE)
+        assertEquals("com.google.android.apps.youtube.music", UsbExtensionBridgeManager.YOUTUBE_MUSIC_PACKAGE)
+        assertEquals("com.sec.android.app.music", UsbExtensionBridgeManager.SAMSUNG_MUSIC_PACKAGE)
+        val defaults = DacSettings()
+        assertTrue(defaults.globalAllAppsHifiEnabled)
+        assertTrue(defaults.autoRequestUsbPermission)
+        assertTrue(defaults.syncSystemVolumeWithDac)
+        assertTrue(defaults.pauseOnUsbDetach)
+        assertTrue(defaults.duckOnAudioFocus)
+        assertEquals(100, defaults.usbHardwareVolumePercent)
+        assertFalse(defaults.usbHardwareMuted)
+    }
+}

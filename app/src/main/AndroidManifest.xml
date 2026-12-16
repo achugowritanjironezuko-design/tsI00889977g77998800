@@ -32,8 +32,15 @@
         <package android:name="com.meld.app" />
         <package android:name="com.meld.music" />
         <package android:name="com.sec.android.app.music" />
-        <package android:name="com.spotify.music" />
+        <package android:name="com.google.android.youtube" />
         <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.apps.youtube.kids" />
+        <package android:name="app.revanced.android.youtube" />
+        <package android:name="app.rvx.android.youtube" />
+        <package android:name="app.revanced.android.apps.youtube.music" />
+        <package android:name="org.schabi.newpipe" />
+        <package android:name="com.spotify.music" />
+        <package android:name="com.spotify.lite" />
         <package android:name="com.maxmpz.audioplayer" />
         <package android:name="com.apple.android.music" />
         <package android:name="com.aspiro.tidal" />
@@ -48,6 +55,16 @@
         <package android:name="com.soundcloud.android" />
         <package android:name="com.amazon.mp3" />
         <package android:name="deezer.android.app" />
+        <package android:name="com.jio.media.jiobeats" />
+        <package android:name="com.gaana" />
+        <package android:name="com.bsbportal.music" />
+        <package android:name="com.miui.player" />
+        <package android:name="com.heytap.music" />
+        <package android:name="com.oppo.music" />
+        <package android:name="com.oneplus.music" />
+        <package android:name="com.sonyericsson.music" />
+        <package android:name="com.mxtech.videoplayer.ad" />
+        <package android:name="com.mxtech.videoplayer.pro" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_MUSIC" />
@@ -68,6 +85,12 @@
         </intent>
         <intent>
             <action android:name="android.media.action.OPEN_AUDIO_EFFECT_CONTROL_SESSION" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.SOUND_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />

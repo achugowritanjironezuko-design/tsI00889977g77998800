@@ -87,9 +87,12 @@ fun EngineSettingsScreen(
     isThermalThrottled: Boolean = false,
     onSetBitPerfect: (Boolean) -> Unit = {},
     onSetAllAppsUsbBridge: (Boolean) -> Unit = {},
+    onSetGlobalAllAppsHifi: (Boolean) -> Unit = {},
     onSetBypassDspInBitPerfect: (Boolean) -> Unit,
     onSetDsdOverPcm: (Boolean) -> Unit,
     onSetGapless: (Boolean) -> Unit,
+    onSetPauseOnUsbDetach: (Boolean) -> Unit = {},
+    onSetDuckOnAudioFocus: (Boolean) -> Unit = {},
     onSetUsbBuffer: (UsbBufferPreset) -> Unit,
     onSetMediaVisualQuality: (MediaVisualQuality) -> Unit = {},
     onSetBackgroundService: (Boolean) -> Unit = {},
@@ -179,15 +182,21 @@ fun EngineSettingsScreen(
 
         item(key = "playback_usb_engine", contentType = "settings_group") {
             PlaybackUsbEngineCard(
+                globalAllAppsHifiEnabled = dacSettings.globalAllAppsHifiEnabled,
                 bypassDspInBitPerfect = dacSettings.bypassDspInBitPerfect,
                 dsdOverPcmEnabled = dacSettings.dsdOverPcmEnabled,
                 gaplessPlayback = dacSettings.gaplessPlayback,
+                pauseOnUsbDetach = dacSettings.pauseOnUsbDetach,
+                duckOnAudioFocus = dacSettings.duckOnAudioFocus,
                 backgroundServiceEnabled = dacSettings.backgroundServiceEnabled,
                 isBackgroundServiceForeground = isBackgroundServiceForeground,
                 usbBufferPreset = dacSettings.usbBufferPreset,
+                onSetGlobalAllAppsHifi = onSetGlobalAllAppsHifi,
                 onSetBypassDspInBitPerfect = onSetBypassDspInBitPerfect,
                 onSetDsdOverPcm = onSetDsdOverPcm,
                 onSetGapless = onSetGapless,
+                onSetPauseOnUsbDetach = onSetPauseOnUsbDetach,
+                onSetDuckOnAudioFocus = onSetDuckOnAudioFocus,
                 onSetBackgroundService = onSetBackgroundService,
                 onSetUsbBuffer = onSetUsbBuffer
             )
@@ -612,15 +621,21 @@ private fun LiveIconPreviewRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlaybackUsbEngineCard(
+    globalAllAppsHifiEnabled: Boolean,
     bypassDspInBitPerfect: Boolean,
     dsdOverPcmEnabled: Boolean,
     gaplessPlayback: Boolean,
+    pauseOnUsbDetach: Boolean,
+    duckOnAudioFocus: Boolean,
     backgroundServiceEnabled: Boolean,
     isBackgroundServiceForeground: Boolean,
     usbBufferPreset: UsbBufferPreset,
+    onSetGlobalAllAppsHifi: (Boolean) -> Unit,
     onSetBypassDspInBitPerfect: (Boolean) -> Unit,
     onSetDsdOverPcm: (Boolean) -> Unit,
     onSetGapless: (Boolean) -> Unit,
+    onSetPauseOnUsbDetach: (Boolean) -> Unit,
+    onSetDuckOnAudioFocus: (Boolean) -> Unit,
     onSetBackgroundService: (Boolean) -> Unit,
     onSetUsbBuffer: (UsbBufferPreset) -> Unit
 ) {
@@ -629,8 +644,16 @@ private fun PlaybackUsbEngineCard(
             Text("PLAYBACK & USB ENGINE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
 
             SettingToggleRow(
+                title = "Global All-Apps Hi-Fi Audio DSP",
+                subtitle = "Runs system-wide DynamicsProcessing / EQ + anti-clipping limiter across YouTube, YT Music, Samsung Music & all apps.",
+                checked = globalAllAppsHifiEnabled,
+                onCheckedChange = onSetGlobalAllAppsHifi,
+                tag = "setting_global_hifi"
+            )
+
+            SettingToggleRow(
                 title = "Auto-Bypass Effects in Bit-Perfect",
-                subtitle = "Automatically bypasses RootlessJamesDSP and system effects when Bit-Perfect USB routing is active.",
+                subtitle = "Automatically bypasses Global Hi-Fi DSP & RootlessJamesDSP when Bit-Perfect USB routing is active.",
                 checked = bypassDspInBitPerfect,
                 onCheckedChange = onSetBypassDspInBitPerfect,
                 tag = "setting_bypass_dsp"
@@ -650,6 +673,22 @@ private fun PlaybackUsbEngineCard(
                 checked = gaplessPlayback,
                 onCheckedChange = onSetGapless,
                 tag = "setting_gapless"
+            )
+
+            SettingToggleRow(
+                title = "Pause When USB DAC Unplugged",
+                subtitle = "Immediately pauses playback if USB-C DAC or headphones disconnect to prevent sudden speaker playback.",
+                checked = pauseOnUsbDetach,
+                onCheckedChange = onSetPauseOnUsbDetach,
+                tag = "setting_pause_usb_detach"
+            )
+
+            SettingToggleRow(
+                title = "Auto Audio Focus & Ducking",
+                subtitle = "Automatically ducks or yields when navigation, calls, YouTube, or other media apps request focus.",
+                checked = duckOnAudioFocus,
+                onCheckedChange = onSetDuckOnAudioFocus,
+                tag = "setting_duck_audio_focus"
             )
 
             SettingToggleRow(

@@ -27,10 +27,13 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -50,21 +53,26 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.ActiveAudioSessionInfo
 import com.example.data.model.AudioOutputEndpoint
 import com.example.data.model.DacSettings
+import com.example.data.model.GlobalAudioEnhancerState
+import com.example.data.model.GlobalDspPreset
 import com.example.data.model.MusicExtensionAppInfo
 import com.example.data.model.OutputEndpointCategory
 import com.example.data.model.RootlessJamesDspState
 import com.example.data.model.UsbDacHardwareInfo
+import com.example.ui.Lock120HzScrollEffect
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.OsCardSurface
 import com.example.ui.theme.OsScreenHeader
-import com.example.ui.Lock120HzScrollEffect
 import com.example.ui.theme.PrecisionCyan
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.StudioViolet
 import com.example.ui.theme.contrastOnColor
+import com.example.ui.theme.meldFilterChipColors
 import com.example.ui.theme.meldOutlinedButtonColors
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun ExtensionsScreen(
@@ -72,9 +80,14 @@ fun ExtensionsScreen(
     endpoints: List<AudioOutputEndpoint>,
     usbDevices: List<UsbDacHardwareInfo>,
     rootlessState: RootlessJamesDspState,
+    globalEnhancerState: GlobalAudioEnhancerState = GlobalAudioEnhancerState(),
     discoveredMusicApps: List<MusicExtensionAppInfo>,
     activeAudioSessions: List<ActiveAudioSessionInfo>,
+    canOpenSystemEffects: Boolean = true,
     onToggleAllAppsUsbBridge: (Boolean) -> Unit,
+    onToggleGlobalAllAppsHifi: (Boolean) -> Unit = {},
+    onSelectGlobalDspPreset: (GlobalDspPreset) -> Unit = {},
+    onSetGlobalPreampGainDb: (Float) -> Unit = {},
     onRefreshExtensions: () -> Unit,
     onOpenRootlessJamesDsp: () -> Unit,
     onDownloadRootlessJamesDsp: () -> Unit,
@@ -96,6 +109,9 @@ fun ExtensionsScreen(
     // Extract only primitive slices needed by child items to preserve skippability
     val oneUiViewingHeaderEnabled = dacSettings.oneUiViewingHeaderEnabled
     val allAppsUsbBridgeEnabled = dacSettings.allAppsUsbBridgeEnabled
+    val globalAllAppsHifiEnabled = dacSettings.globalAllAppsHifiEnabled
+    val globalDspPreset = dacSettings.globalDspPreset
+    val globalPreampGainDb = dacSettings.globalPreampGainDb
 
     val listState = rememberLazyListState()
     Lock120HzScrollEffect(listState)
@@ -122,9 +138,22 @@ fun ExtensionsScreen(
             )
         }
 
+        item(key = "global_hifi_engine_card", contentType = "global_hifi") {
+            GlobalAllAppsHifiCard(
+                enabled = globalAllAppsHifiEnabled,
+                selectedPreset = globalDspPreset,
+                preampGainDb = globalPreampGainDb,
+                enhancerState = globalEnhancerState,
+                onToggleEnabled = onToggleGlobalAllAppsHifi,
+                onSelectPreset = onSelectGlobalDspPreset,
+                onSetPreampGainDb = onSetGlobalPreampGainDb
+            )
+        }
+
         item(key = "rootless_dsp_card", contentType = "dsp") {
             RootlessJamesDspCard(
                 rootlessState = rootlessState,
+                canOpenSystemEffects = canOpenSystemEffects,
                 onOpenRootlessJamesDsp = onOpenRootlessJamesDsp,
                 onDownloadRootlessJamesDsp = onDownloadRootlessJamesDsp,
                 onOpenSystemEffects = onOpenSystemEffects
@@ -183,7 +212,7 @@ private fun ExtensionsHeader(
 ) {
     OsScreenHeader(
         title = "USB Audio Extensions",
-        subtitle = "Companion USB bridge & RootlessJamesDSP extension for Meld, Samsung Music & all music apps",
+        subtitle = "System-wide Hi-Fi audio engine & USB HAL bridge for YouTube, YT Music, Samsung Music, Spotify & all apps",
         oneUiViewingHeaderEnabled = oneUiViewingHeaderEnabled,
         trailing = {
             IconButton(
@@ -248,7 +277,7 @@ private fun AllAppsUsbBridgeCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            "Meld App • Samsung Music • All Players",
+                            "YouTube • YT Music • Samsung Music • Spotify • All Apps",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -291,9 +320,9 @@ private fun AllAppsUsbBridgeCard(
 
             Text(
                 text = if (allAppsUsbBridgeEnabled) {
-                    "USB Extension keeps the kernel USB Audio HAL shared across Meld, Samsung Music, and every music player on this device so both USB DAC output and RootlessJamesDSP EQ + Crossfeed stay active together."
+                    "USB Extension keeps the kernel USB Audio HAL shared across YouTube, YouTube Music, Samsung Music, Spotify, and every music player on this device so both USB DAC output and Hi-Fi DSP stay active together."
                 } else {
-                    "Bit-Perfect direct mixer is prioritized when enabled on compatible USB DACs; switch Shared USB HAL back ON anytime to keep RootlessJamesDSP processing system-wide across all apps."
+                    "Bit-Perfect direct mixer is prioritized when enabled on compatible USB DACs; switch Shared USB HAL back ON anytime to keep Hi-Fi DSP processing active system-wide across all apps."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -317,8 +346,156 @@ private fun AllAppsUsbBridgeCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun GlobalAllAppsHifiCard(
+    enabled: Boolean,
+    selectedPreset: GlobalDspPreset,
+    preampGainDb: Float,
+    enhancerState: GlobalAudioEnhancerState,
+    onToggleEnabled: (Boolean) -> Unit,
+    onSelectPreset: (GlobalDspPreset) -> Unit,
+    onSetPreampGainDb: (Float) -> Unit
+) {
+    val toggleClick = remember(enabled, onToggleEnabled) { { onToggleEnabled(!enabled) } }
+    val accent = when {
+        enhancerState.isBypassedForBitPerfect -> AmberGold
+        enhancerState.isAttached -> SignalGreen
+        else -> PrecisionCyan
+    }
+    OsCardSurface(
+        accentColor = accent,
+        selected = enabled && enhancerState.isAttached
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = toggleClick),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
+                ) {
+                    StyledFeatureIconBadge(
+                        icon = AppIcons.HighQuality,
+                        tint = accent,
+                        size = 42.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            "Global All-Apps Hi-Fi Audio Engine",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Enhances YouTube, YouTube Music, Samsung Music & all media apps",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.testTag("global_hifi_switch")
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpecBadgePill(
+                    text = when {
+                        enhancerState.isBypassedForBitPerfect -> "BIT-PERFECT BYPASS"
+                        enhancerState.isAttached -> "MIX #0 LIVE"
+                        enabled -> "INITIALIZING"
+                        else -> "DISABLED"
+                    },
+                    accentColor = accent
+                )
+                SpecBadgePill(
+                    text = enhancerState.backendLabel,
+                    accentColor = PrecisionCyan
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "System Mastering EQ Preset (10-Band + Multi-Band Limiter)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val chipColors = meldFilterChipColors(accent)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlobalDspPreset.entries.forEach { preset ->
+                        val onSelect = remember(preset, onSelectPreset) { { onSelectPreset(preset) } }
+                        FilterChip(
+                            selected = selectedPreset == preset,
+                            onClick = onSelect,
+                            label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
+                            colors = chipColors,
+                            modifier = Modifier.testTag("global_preset_${preset.key}")
+                        )
+                    }
+                }
+                Text(
+                    text = selectedPreset.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val formattedGain = String.format(Locale.US, "%+.1f dB", preampGainDb)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Preamp Headroom & Limiter Drive",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    SpecBadgePill(text = formattedGain, accentColor = PrecisionCyan)
+                }
+                Slider(
+                    value = preampGainDb,
+                    onValueChange = { raw ->
+                        val snapped = (raw * 2f).roundToInt() / 2f
+                        onSetPreampGainDb(snapped)
+                    },
+                    valueRange = -6.0f..6.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent,
+                        activeTrackColor = accent
+                    ),
+                    modifier = Modifier.testTag("global_preamp_slider")
+                )
+                Text(
+                    text = "Applies real Android DynamicsProcessing / Equalizer on Mix Session #0 with brickwall anti-clipping (-0.5 dB ceiling). Auto-bypasses when Bit-Perfect USB Direct is enabled.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun RootlessJamesDspCard(
     rootlessState: RootlessJamesDspState,
+    canOpenSystemEffects: Boolean,
     onOpenRootlessJamesDsp: () -> Unit,
     onDownloadRootlessJamesDsp: () -> Unit,
     onOpenSystemEffects: () -> Unit
@@ -426,17 +603,19 @@ private fun RootlessJamesDspCard(
                 }
             }
 
-            OutlinedButton(
-                onClick = onOpenSystemEffects,
-                colors = meldOutlinedButtonColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("open_system_effects_button")
-            ) {
-                Icon(AppIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Open System Audio Effects Panel")
+            if (canOpenSystemEffects) {
+                OutlinedButton(
+                    onClick = onOpenSystemEffects,
+                    colors = meldOutlinedButtonColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_system_effects_button")
+                ) {
+                    Icon(AppIcons.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open System Audio Effects Panel")
+                }
             }
         }
     }
