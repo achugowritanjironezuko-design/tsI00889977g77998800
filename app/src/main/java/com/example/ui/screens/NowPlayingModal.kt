@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +76,9 @@ import com.example.data.model.MediaVisualQuality
 import com.example.data.model.RepeatModeState
 import com.example.data.model.SignalPathState
 import com.example.data.repository.DownloadProgressState
+import com.example.ui.Lock120HzScrollEffect
+import com.example.ui.LockDialogMaxRefreshRate
+import com.example.ui.LockScrollableMaxRefreshRateEffect
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalUiCustomization
@@ -405,10 +409,12 @@ fun NowPlayingModal(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            val specStripScrollState = rememberScrollState()
+            LockScrollableMaxRefreshRateEffect(specStripScrollState)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(specStripScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SpecBadgePill(
@@ -576,10 +582,12 @@ fun NowPlayingModal(
             Spacer(modifier = Modifier.height(12.dp))
 
             // VLC Utility Strip (scrollable for ergonomic touch targets on all widths)
+            val utilityStripScrollState = rememberScrollState()
+            LockScrollableMaxRefreshRateEffect(utilityStripScrollState)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .horizontalScroll(utilityStripScrollState),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -676,7 +684,10 @@ fun NowPlayingModal(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurface,
-            title = { Text("Live Audio Signal Path") },
+            title = {
+                LockDialogMaxRefreshRate()
+                Text("Live Audio Signal Path")
+            },
             text = { SignalPathCard(signalPath = signalPath) },
             confirmButton = {
                 TextButton(onClick = { showSignalSheet = false }) {
@@ -702,7 +713,10 @@ fun NowPlayingModal(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurface,
-            title = { Text("Audio Stream Selector") },
+            title = {
+                LockDialogMaxRefreshRate()
+                Text("Audio Stream Selector")
+            },
             text = {
                 if (playback.availableAudioTracks.isEmpty()) {
                     Text(
@@ -774,9 +788,15 @@ fun NowPlayingModal(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurface,
-            title = { Text("Playback Queue (${playback.queue.size})") },
+            title = {
+                LockDialogMaxRefreshRate()
+                Text("Playback Queue (${playback.queue.size})")
+            },
             text = {
+                val queueListState = rememberLazyListState()
+                Lock120HzScrollEffect(queueListState)
                 LazyColumn(
+                    state = queueListState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(320.dp),
@@ -788,16 +808,22 @@ fun NowPlayingModal(
                         contentType = { _, _ -> "queue_track" }
                     ) { idx, qTrack ->
                         val isCurrent = idx == playback.currentIndex
+                        val jumpClick = remember(idx, onJumpToQueueIndex) {
+                            {
+                                onJumpToQueueIndex(idx)
+                                showQueueSheet = false
+                            }
+                        }
+                        val removeClick = remember(idx, onRemoveFromQueue) {
+                            { onRemoveFromQueue(idx) }
+                        }
                         Surface(
                             shape = ui.innerShape,
                             color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    onJumpToQueueIndex(idx)
-                                    showQueueSheet = false
-                                }
+                                .clickable(onClick = jumpClick)
                         ) {
                             Row(
                                 modifier = Modifier.padding(10.dp),
@@ -820,7 +846,7 @@ fun NowPlayingModal(
                                     )
                                 }
                                 if (!isCurrent && playback.queue.size > 1) {
-                                    IconButton(onClick = { onRemoveFromQueue(idx) }) {
+                                    IconButton(onClick = removeClick) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Remove from queue", modifier = Modifier.size(18.dp))
                                     }
                                 }
@@ -853,7 +879,10 @@ fun NowPlayingModal(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurface,
-            title = { Text("Save Queue as Playlist") },
+            title = {
+                LockDialogMaxRefreshRate()
+                Text("Save Queue as Playlist")
+            },
             text = {
                 OutlinedTextField(
                     value = playlistName,
@@ -886,7 +915,10 @@ fun NowPlayingModal(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurface,
-            title = { Text("Sleep Timer") },
+            title = {
+                LockDialogMaxRefreshRate()
+                Text("Sleep Timer")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(null to "Off", 15 to "15 Minutes", 30 to "30 Minutes", 45 to "45 Minutes", 60 to "60 Minutes").forEach { (mins, label) ->
@@ -928,7 +960,10 @@ fun NowPlayingModal(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurface,
-            title = { Text("Playback Speed (0.25x – 4.0x)") },
+            title = {
+                LockDialogMaxRefreshRate()
+                Text("Playback Speed (0.25x – 4.0x)")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(

@@ -95,6 +95,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TextButton
 import com.example.data.model.DownloadStatus
 import com.example.data.repository.DownloadProgressState
+import com.example.ui.LockDialogMaxRefreshRate
 import com.example.ui.theme.StudioViolet
 import com.example.ui.theme.contrastOnColor
 import java.util.Locale
@@ -1002,6 +1003,7 @@ fun TrackInspectorDialog(
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurface,
         title = {
+            LockDialogMaxRefreshRate()
             Text(
                 "Audio Track Inspector",
                 color = MaterialTheme.colorScheme.onSurface

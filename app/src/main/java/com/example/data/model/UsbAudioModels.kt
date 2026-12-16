@@ -1,5 +1,7 @@
 package com.example.data.model
 
+import androidx.compose.runtime.Immutable
+
 enum class TargetSampleRate(val hz: Int, val label: String, val badge: String) {
     AUTO(0, "Auto (Match Source)", "NATIVE"),
     SR_44100(44100, "44.1 kHz", "44.1k"),
@@ -50,6 +52,7 @@ enum class OutputEndpointCategory(val label: String) {
     OTHER("Digital / Other")
 }
 
+@Immutable
 data class AudioOutputEndpoint(
     val deviceId: Int,
     val productName: String,
@@ -66,6 +69,7 @@ data class AudioOutputEndpoint(
     val isSelected: Boolean = false
 )
 
+@Immutable
 data class UsbInterfaceDescriptorInfo(
     val interfaceId: Int,
     val interfaceClass: Int,
@@ -78,6 +82,7 @@ data class UsbInterfaceDescriptorInfo(
     val classLabel: String
 )
 
+@Immutable
 data class UsbDacHardwareInfo(
     val deviceKey: String,
     val usbDeviceId: Int,
@@ -163,6 +168,7 @@ enum class AnimationProfile(val key: String, val label: String, val subtitle: St
     }
 }
 
+@Immutable
 data class DacSettings(
     val exclusiveUsbMode: Boolean = true,
     val allAppsUsbBridgeEnabled: Boolean = true,
@@ -189,6 +195,7 @@ data class DacSettings(
     val performanceTurboEnabled: Boolean = true
 )
 
+@Immutable
 data class SignalPathState(
     val sourceFormat: String = "IDLE",
     val sourceSampleRateHz: Int = 0,
@@ -213,6 +220,7 @@ enum class TestToneType(val label: String, val subtitle: String) {
     DITHER_NOISE("TPDF Noise Floor", "Low-level -60 dBFS dither test")
 }
 
+@Immutable
 data class SignalLabState(
     val isPlaying: Boolean = false,
     val selectedTone: TestToneType = TestToneType.SINE_1KHZ,
@@ -232,6 +240,7 @@ enum class HeadphoneTransport(val label: String) {
     BLUETOOTH_HEADSET("Bluetooth Headset / IEM")
 }
 
+@Immutable
 data class ActiveOutputRoute(
     val isHeadphone: Boolean = false,
     val transport: HeadphoneTransport = HeadphoneTransport.NONE_OR_SPEAKER,
@@ -241,6 +250,7 @@ data class ActiveOutputRoute(
     val blockReason: String = "Speaker output active"
 )
 
+@Immutable
 data class RootlessJamesDspState(
     val packageName: String = "me.timschneeberger.rootlessjamesdsp",
     val isInstalled: Boolean = false,
@@ -251,6 +261,7 @@ data class RootlessJamesDspState(
     val statusSummary: String = "Checking RootlessJamesDSP extension..."
 )
 
+@Immutable
 data class MusicExtensionAppInfo(
     val packageName: String,
     val appName: String,
@@ -260,6 +271,7 @@ data class MusicExtensionAppInfo(
     val usbRoutingNote: String
 )
 
+@Immutable
 data class ActiveAudioSessionInfo(
     val usageLabel: String,
     val contentTypeLabel: String,

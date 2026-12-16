@@ -290,21 +290,30 @@ private fun UsbHeroBanner(
     onRefreshHardware: () -> Unit
 ) {
     val ui = LocalUiCustomization.current
-    val heroBorder = if (ui.designStyle == UiDesignStyle.IOS_27 && ui.liquidGlassEffectsEnabled) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.72f),
-                ui.primaryAccent.copy(alpha = 0.45f),
-                Color.White.copy(alpha = 0.22f)
+    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val heroBorder = remember(
+        ui.designStyle,
+        ui.liquidGlassEffectsEnabled,
+        ui.isLiquidGlass,
+        ui.primaryAccent,
+        outlineVariant
+    ) {
+        if (ui.designStyle == UiDesignStyle.IOS_27 && ui.liquidGlassEffectsEnabled) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.72f),
+                    ui.primaryAccent.copy(alpha = 0.45f),
+                    Color.White.copy(alpha = 0.22f)
+                )
             )
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                if (ui.isLiquidGlass) Color.White.copy(alpha = 0.35f) else ui.primaryAccent.copy(alpha = 0.35f),
-                MaterialTheme.colorScheme.outlineVariant
+        } else {
+            Brush.linearGradient(
+                colors = listOf(
+                    if (ui.isLiquidGlass) Color.White.copy(alpha = 0.35f) else ui.primaryAccent.copy(alpha = 0.35f),
+                    outlineVariant
+                )
             )
-        )
+        }
     }
     Box(
         modifier = Modifier
@@ -695,7 +704,7 @@ private fun DacCapabilityMatrixCard(
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Source: ${endpoint.detectionSource} • $encodingsLabel",
+                text = "Source: ${endpoint.detectionSource} • $encodingsLabel • ${endpoint.maxChannels}ch",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

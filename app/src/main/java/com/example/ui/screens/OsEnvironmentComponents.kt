@@ -453,7 +453,7 @@ fun OsNativeFeaturesPanel(
     onOpenSystemEffects: () -> Unit = {}
 ) {
     val ui = LocalUiCustomization.current
-    val hzLabel = activeRefreshRateHz?.let { "${it.roundToInt()} Hz" } ?: "120 Hz"
+    val hzLabel = activeRefreshRateHz?.let { "${it.roundToInt()} Hz" } ?: "Native Max"
     when (dacSettings.uiDesignStyle) {
         UiDesignStyle.IOS_27 -> {
             OsCardSurface(accentColor = ui.primaryAccent) {
@@ -765,7 +765,7 @@ fun OsNativeFeaturesPanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Adaptive 120 Hz & System Audio Effects",
+                            text = "Adaptive $hzLabel & System Audio Effects",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
@@ -804,13 +804,15 @@ private fun ControlCenterGlassTile(
         active -> accent.copy(alpha = 0.20f)
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
     }
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(
-            if (active) Color.White.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.26f),
-            Color.White.copy(alpha = 0.06f),
-            if (active) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
+    val borderBrush = remember(active, accent) {
+        Brush.linearGradient(
+            colors = listOf(
+                if (active) Color.White.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.26f),
+                Color.White.copy(alpha = 0.06f),
+                if (active) accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
+            )
         )
-    )
+    }
     val tileFg = if (ui.isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface
     val tileSubFg = if (ui.isDarkTheme) TextSecondaryDark else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(

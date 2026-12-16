@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 
 enum class DownloadStatus {
@@ -11,6 +12,7 @@ enum class DownloadStatus {
     FAILED
 }
 
+@Immutable
 data class AudioTrackItem(
     val id: Long,
     val contentUri: Uri,
@@ -60,6 +62,7 @@ data class AudioTrackItem(
             contentUri.toString().contains(".pls", ignoreCase = true)
 }
 
+@Immutable
 data class AlbumGroup(
     val id: Long,
     val title: String,
@@ -71,12 +74,14 @@ data class AlbumGroup(
     val isSaved: Boolean = false
 )
 
+@Immutable
 data class ArtistGroup(
     val name: String,
     val trackCount: Int,
     val albumCount: Int
 )
 
+@Immutable
 data class FolderGroup(
     val path: String,
     val name: String,
@@ -84,6 +89,7 @@ data class FolderGroup(
     val hasHiRes: Boolean
 )
 
+@Immutable
 data class PlaylistWithCount(
     val id: Long,
     val name: String,

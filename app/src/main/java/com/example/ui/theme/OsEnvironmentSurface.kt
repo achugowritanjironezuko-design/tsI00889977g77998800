@@ -51,6 +51,10 @@ import androidx.core.graphics.ColorUtils
 import com.example.data.model.UiDesignStyle
 import kotlin.math.roundToInt
 
+private val ColorOsOrbBrush = Brush.linearGradient(
+    colors = listOf(AquamorphicTeal, LiquidCyan)
+)
+
 /**
  * Pre-renders smooth optical bokeh gradients into a compact hardware-friendly bitmap so scrolling at
  * 120 Hz requires zero live Gaussian blur passes on the GPU (sub-0.1ms composite per frame).
@@ -473,11 +477,7 @@ fun OsScreenHeader(
                         modifier = Modifier
                             .size(12.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(AquamorphicTeal, LiquidCyan)
-                                )
-                            )
+                            .background(ColorOsOrbBrush)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(

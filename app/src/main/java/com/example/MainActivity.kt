@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,7 +104,9 @@ import com.example.data.model.OutputEndpointCategory
 import com.example.data.model.UiDesignStyle
 import com.example.data.sync.MeldCloudSyncRepository
 import com.example.ui.DisplayRefreshRateHelper
+import com.example.ui.LocalMaxRefreshRateHz
 import com.example.ui.navigation.MeldRoute
+import com.example.ui.rememberMaxRefreshRateHz
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EngineSettingsScreen
 import com.example.ui.screens.ExtensionsScreen
@@ -289,8 +292,10 @@ private fun MeldAudioRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     var showNowPlaying by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(hostView) {
-        DisplayRefreshRateHelper.applyViewHighRefreshRate(hostView, 120f)
+    val maxRefreshRateHz = rememberMaxRefreshRateHz()
+
+    LaunchedEffect(hostView, maxRefreshRateHz) {
+        DisplayRefreshRateHelper.applyViewHighRefreshRate(hostView, maxRefreshRateHz)
     }
 
     // Strictly gate Firestore sync repository & ViewModel behind authenticated UID
@@ -434,6 +439,7 @@ private fun MeldAudioRoot(
         { showNowPlaying = true }
     }
 
+    CompositionLocalProvider(LocalMaxRefreshRateHz provides maxRefreshRateHz) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -637,9 +643,7 @@ private fun MeldAudioRoot(
                                 val dacSettings by viewModel.dacSettings.collectAsStateWithLifecycle()
                                 val signalPath by viewModel.signalPathState.collectAsStateWithLifecycle()
                                 val usbDetectionStatus by viewModel.usbDetectionStatus.collectAsStateWithLifecycle()
-                                val activeHz = remember(context) {
-                                    (context as? Activity)?.let { DisplayRefreshRateHelper.applyMaxRefreshRate(it) }
-                                }
+                                val activeHz = LocalMaxRefreshRateHz.current
                                 EngineSettingsScreen(
                                     dacSettings = dacSettings,
                                     signalPath = signalPath,
@@ -700,6 +704,7 @@ private fun MeldAudioRoot(
                 onDismiss = { showNowPlaying = false }
             )
         }
+    }
     }
 }
 
@@ -889,7 +894,11 @@ private fun RootEnvironmentPillHost(
         signalPath.outputCategory == OutputEndpointCategory.USB_DAC
     val statusText = when {
         currentTrackTitle != null -> currentTrackTitle
-        usbDevices.any { it.isExclusiveClaimed } -> "${usbDevices.first().productName} • USB Lock"
+        usbDevices.any { it.isExclusiveClaimed } -> {
+            val claimedName = usbDevices.firstOrNull { it.isExclusiveClaimed }?.productName
+                ?: usbDevices.first().productName
+            "$claimedName • USB Lock"
+        }
         else -> signalPath.outputDeviceName
     }
     val subText = remember(

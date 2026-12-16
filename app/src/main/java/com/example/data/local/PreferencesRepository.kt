@@ -134,7 +134,7 @@ class PreferencesRepository(private val context: Context) {
             auxHighQualityMode = prefs[Keys.AUX_HQ_MODE] ?: true,
             bypassDspInBitPerfect = prefs[Keys.BYPASS_DSP] ?: true,
             targetSampleRate = TargetSampleRate.fromHz(prefs[Keys.TARGET_SAMPLE_RATE] ?: 0),
-            targetBitDepth = TargetBitDepth.fromBits(prefs[Keys.TARGET_BIT_DEPTH] ?: 33),
+            targetBitDepth = TargetBitDepth.fromBits(prefs[Keys.TARGET_BIT_DEPTH] ?: 0),
             usbBufferPreset = UsbBufferPreset.fromMs(prefs[Keys.USB_BUFFER_MS] ?: 100),
             dsdOverPcmEnabled = prefs[Keys.DSD_DOP] ?: true,
             gaplessPlayback = prefs[Keys.GAPLESS] ?: true,

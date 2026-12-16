@@ -157,6 +157,7 @@ fun EngineSettingsScreen(
                 uiAccentColor = dacSettings.uiAccentColor,
                 uiIconStyle = dacSettings.uiIconStyle,
                 animationProfile = dacSettings.animationProfile,
+                activeRefreshRateHz = activeRefreshRateHz,
                 dynamicPillEnabled = dacSettings.dynamicPillEnabled,
                 liquidGlassEffectsEnabled = dacSettings.liquidGlassEffectsEnabled,
                 oneUiViewingHeaderEnabled = dacSettings.oneUiViewingHeaderEnabled,
@@ -216,6 +217,7 @@ private fun EnvironmentStudioCard(
     uiAccentColor: UiAccentColor,
     uiIconStyle: UiIconStyle,
     animationProfile: AnimationProfile,
+    activeRefreshRateHz: Float?,
     dynamicPillEnabled: Boolean,
     liquidGlassEffectsEnabled: Boolean,
     oneUiViewingHeaderEnabled: Boolean,
@@ -235,6 +237,7 @@ private fun EnvironmentStudioCard(
             EnvironmentStudioHeaderRow(
                 uiDesignStyle = uiDesignStyle,
                 animationProfile = animationProfile,
+                activeRefreshRateHz = activeRefreshRateHz,
                 performanceTurboEnabled = performanceTurboEnabled,
                 isThermalThrottled = isThermalThrottled
             )
@@ -304,6 +307,7 @@ private fun EnvironmentStudioCard(
 private fun EnvironmentStudioHeaderRow(
     uiDesignStyle: UiDesignStyle,
     animationProfile: AnimationProfile,
+    activeRefreshRateHz: Float?,
     performanceTurboEnabled: Boolean,
     isThermalThrottled: Boolean
 ) {
@@ -359,7 +363,7 @@ private fun EnvironmentStudioHeaderRow(
                 isThermalThrottled -> "COOL GUARD"
                 performanceTurboEnabled -> "9.5X TURBO"
                 animationProfile == AnimationProfile.TURBO_ZERO -> "ZERO-LAG"
-                else -> "120 HZ"
+                else -> activeRefreshRateHz?.let { "${it.roundToInt()} HZ" } ?: "MAX HZ"
             },
             accentColor = SignalGreen
         )
@@ -716,13 +720,13 @@ private fun DisplayPerformanceCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        "Locked to 120 Hz or your device panel's maximum supported refresh rate.",
+                        "Matched dynamically to your phone panel's maximum supported refresh rate (40/60/90/120/144+ Hz).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 SpecBadgePill(
-                    text = activeRefreshRateHz?.let { "${it.roundToInt()} Hz MAX" } ?: "120 Hz / MAX",
+                    text = activeRefreshRateHz?.let { "${it.roundToInt()} Hz MAX" } ?: "NATIVE MAX",
                     accentColor = SignalGreen
                 )
             }

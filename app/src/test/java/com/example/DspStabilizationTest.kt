@@ -114,7 +114,7 @@ class DspStabilizationTest {
     }
 
     @Test
-    fun `displayRefreshRateHelper selects 120Hz or max supported refresh rate at native resolution`() {
+    fun `displayRefreshRateHelper selects exact max supported refresh rate at native resolution including 40 60 90 120 144 and any Hz`() {
         val candidates = listOf(
             com.example.ui.DisplayModeCandidate(modeId = 1, physicalWidth = 1440, physicalHeight = 3120, refreshRateHz = 60f),
             com.example.ui.DisplayModeCandidate(modeId = 2, physicalWidth = 1440, physicalHeight = 3120, refreshRateHz = 120f),
@@ -124,6 +124,25 @@ class DspStabilizationTest {
         assertEquals(2, pickedQhd?.modeId)
         assertEquals(120f, pickedQhd?.refreshRateHz ?: 0f, 0.01f)
 
+        // 40 Hz panel -> stays 40 Hz
+        val picked40 = com.example.ui.DisplayRefreshRateHelper.pickBestDisplayMode(
+            1080,
+            2400,
+            listOf(com.example.ui.DisplayModeCandidate(modeId = 7, physicalWidth = 1080, physicalHeight = 2400, refreshRateHz = 40f))
+        )
+        assertEquals(40f, picked40?.refreshRateHz ?: 0f, 0.01f)
+        assertEquals(40f, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(40f) ?: 0f, 0.01f)
+
+        // 60 Hz panel -> stays 60 Hz
+        val picked60 = com.example.ui.DisplayRefreshRateHelper.pickBestDisplayMode(
+            1080,
+            2400,
+            listOf(com.example.ui.DisplayModeCandidate(modeId = 8, physicalWidth = 1080, physicalHeight = 2400, refreshRateHz = 60f))
+        )
+        assertEquals(60f, picked60?.refreshRateHz ?: 0f, 0.01f)
+        assertEquals(60f, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(60f) ?: 0f, 0.01f)
+
+        // 90 Hz panel -> stays 90 Hz
         val picked90Max = com.example.ui.DisplayRefreshRateHelper.pickBestDisplayMode(
             1080,
             2400,
@@ -134,6 +153,13 @@ class DspStabilizationTest {
         )
         assertEquals(11, picked90Max?.modeId)
         assertEquals(90f, picked90Max?.refreshRateHz ?: 0f, 0.01f)
+        assertEquals(90f, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(90f) ?: 0f, 0.01f)
+
+        // 144 Hz / 165 Hz gaming panel -> stays 144 Hz / 165 Hz (never capped to 120 Hz)
+        assertEquals(144f, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(144f) ?: 0f, 0.01f)
+        assertEquals(165f, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(165f) ?: 0f, 0.01f)
+        assertEquals(null, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(0f))
+        assertEquals(null, com.example.ui.DisplayRefreshRateHelper.resolveTargetFrameRateHz(Float.NaN))
     }
 
     @Test

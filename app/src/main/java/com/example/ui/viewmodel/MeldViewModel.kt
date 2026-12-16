@@ -80,6 +80,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
+@Immutable
 data class AudioTrackOption(
     val groupIndex: Int,
     val trackIndex: Int,
@@ -92,6 +93,7 @@ data class AudioTrackOption(
     val isSelected: Boolean
 )
 
+@Immutable
 data class PlaybackUiState(
     val currentTrack: AudioTrackItem? = null,
     val queue: List<AudioTrackItem> = emptyList(),

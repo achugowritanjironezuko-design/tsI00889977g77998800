@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
+import com.example.ui.LockScrollableMaxRefreshRateEffect
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LocalUiCustomization
 import com.example.ui.theme.PrecisionCyan
@@ -80,11 +81,13 @@ fun AuthScreen(
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
+        val scrollState = rememberScrollState()
+        LockScrollableMaxRefreshRateEffect(scrollState)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 520.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center

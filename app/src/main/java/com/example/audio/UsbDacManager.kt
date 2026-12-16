@@ -901,21 +901,11 @@ class UsbDacManager(private val context: Context) {
                     ?: outputs.firstOrNull { isAuxWiredDevice(it) }?.id
                     ?: outputs.firstOrNull()?.id
 
-                val routedMediaDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    runCatching { manager.getAudioDevicesForAttributes(mediaAttributes).firstOrNull() }.getOrNull()
-                } else {
-                    null
-                }
-
                 val usbHardwareSnapshot = _usbHardwareDevices.value
                 val mapped = outputs.map { info ->
                     val (profileRates, profileEncodings, profileMaxChannels) = extractAudioProfileCapabilities(info)
-                    val mixerCap = queryAllMixerAttributeCapabilities(info)
-                    val directCap = if (routedMediaDevice != null && info.id == routedMediaDevice.id) {
-                        queryDirectPlaybackCapabilities(mediaAttributes)
-                    } else {
-                        MixerOrDirectCapabilities()
-                    }
+                    val bitPerfectCap = queryBitPerfectCapabilities(info)
+                    val bitPerfectRates = bitPerfectCap.bitPerfectRates
                     val matchingUsbHw = matchUsbHardwareForAudioDevice(info, usbHardwareSnapshot)
                     val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
                     val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().map { bits ->
@@ -925,10 +915,8 @@ class UsbDacManager(private val context: Context) {
                     val reportedRates = (
                         info.sampleRates.filter { it > 0 } +
                             profileRates +
-                            mixerCap.allRates +
-                            directCap.allRates
+                            bitPerfectRates
                         ).distinct().sorted()
-                    val bitPerfectRates = mixerCap.bitPerfectRates
                     val baseRates = if (reportedRates.isNotEmpty()) {
                         reportedRates
                     } else {
@@ -939,49 +927,34 @@ class UsbDacManager(private val context: Context) {
                     val encodings = (
                         info.encodings.toList().mapNotNull { encodingLabel(it) } +
                             profileEncodings.mapNotNull { encodingLabel(it) } +
-                            mixerCap.encodings.mapNotNull { encodingLabel(it) } +
-                            directCap.encodings.mapNotNull { encodingLabel(it) } +
+                            bitPerfectCap.encodings.mapNotNull { encodingLabel(it) } +
                             uacEncodings
                         )
                         .distinct()
                         .sortedBy { encodingSortOrder(it) }
-                        .ifEmpty { listOf("16-bit PCM", "32-bit Float") }
+                        .ifEmpty { listOf("16-bit PCM") }
 
                     val maxChannels = maxOf(
                         info.channelCounts.maxOrNull() ?: 2,
                         profileMaxChannels,
-                        mixerCap.maxChannels,
-                        directCap.maxChannels
+                        bitPerfectCap.maxChannels
                     )
-
-                    val hasHigherMixerOrDirect = (mixerCap.allRates.maxOrNull() ?: 0) > 48000 ||
-                        (directCap.allRates.maxOrNull() ?: 0) > 48000 ||
-                        mixerCap.encodings.any {
-                            it == AudioFormat.ENCODING_PCM_24BIT_PACKED || it == AudioFormat.ENCODING_PCM_32BIT
-                        } ||
-                        directCap.encodings.any {
-                            it == AudioFormat.ENCODING_PCM_24BIT_PACKED || it == AudioFormat.ENCODING_PCM_32BIT
-                        }
 
                     val detectionSource = when {
                         bitPerfectRates.isNotEmpty() && uacRates.isNotEmpty() ->
                             "Bit-Perfect Mixer + USB UAC Descriptor"
-                        uacRates.isNotEmpty() && (profileRates.isNotEmpty() || hasHigherMixerOrDirect) ->
-                            "USB UAC Descriptor + Android AudioHAL"
+                        uacRates.isNotEmpty() && profileRates.isNotEmpty() ->
+                            "USB UAC Descriptor + Android AudioProfile"
                         uacRates.isNotEmpty() ->
                             "USB UAC Hardware Descriptor + AudioDeviceInfo"
                         bitPerfectRates.isNotEmpty() ->
                             "Bit-Perfect Mixer + AudioDeviceInfo HAL"
-                        directCap.allRates.isNotEmpty() && hasHigherMixerOrDirect ->
-                            "Direct Playback Profile + Android AudioHAL"
-                        mixerCap.allRates.isNotEmpty() && hasHigherMixerOrDirect ->
-                            "MixerAttributes + AudioDeviceInfo HAL"
                         profileRates.isNotEmpty() ->
                             "AudioProfile Hardware Descriptor"
                         reportedRates.isNotEmpty() ->
                             "AudioDeviceInfo Hardware Descriptor"
                         else ->
-                            "AudioTrack HAL Probe"
+                            "System Mixer Rate Fallback"
                     }
 
                     val rawProduct = info.productName?.toString()?.takeIf { it.isNotBlank() }
@@ -1230,7 +1203,11 @@ class UsbDacManager(private val context: Context) {
             val encodings = linkedSetOf<Int>()
             var maxCh = 2
             for (profile in profiles) {
-                if (profile.format > 0) encodings.add(profile.format)
+                if (profile.encapsulationType != android.media.AudioProfile.AUDIO_ENCAPSULATION_TYPE_NONE) {
+                    continue
+                }
+                if (encodingLabel(profile.format) == null) continue
+                encodings.add(profile.format)
                 profile.sampleRates.filter { it > 0 }.forEach { rates.add(it) }
                 profile.channelMasks.forEach { mask ->
                     val count = Integer.bitCount(mask)
@@ -1811,10 +1788,10 @@ class UsbDacManager(private val context: Context) {
         } else {
             Triple(emptyList(), emptyList(), 2)
         }
-        val mixerCap = if (device != null) {
-            queryAllMixerAttributeCapabilities(device)
+        val bpCap = if (device != null) {
+            queryBitPerfectCapabilities(device)
         } else {
-            MixerOrDirectCapabilities()
+            BitPerfectHardwareCapabilities()
         }
         val activeEp = _outputEndpoints.value.firstOrNull {
             device != null && it.deviceId == device.id
@@ -1827,11 +1804,11 @@ class UsbDacManager(private val context: Context) {
         val deviceRates = (
             device?.sampleRates?.filter { it > 0 }.orEmpty() +
                 profileRates +
-                mixerCap.allRates +
+                bpCap.bitPerfectRates +
                 activeEp?.supportedSampleRates.orEmpty() +
                 uacRates
             ).distinct()
-        val bitPerfectRates = mixerCap.bitPerfectRates
+        val bitPerfectRates = bpCap.bitPerfectRates
         if (deviceRates.contains(desired) || bitPerfectRates.contains(desired)) {
             return desired
         }
@@ -1860,8 +1837,7 @@ class UsbDacManager(private val context: Context) {
         return 48000
     }
 
-    private data class MixerOrDirectCapabilities(
-        val allRates: List<Int> = emptyList(),
+    private data class BitPerfectHardwareCapabilities(
         val bitPerfectRates: List<Int> = emptyList(),
         val encodings: List<Int> = emptyList(),
         val maxChannels: Int = 2
@@ -1886,15 +1862,15 @@ class UsbDacManager(private val context: Context) {
         if (!isSafeAudioTrackProbeRate(sampleRateHz)) {
             if (sampleRateHz !in 8000..384000 || dev == null) return false
             val (profileRates, profileEncodings, _) = extractAudioProfileCapabilities(dev)
-            val mixerCap = queryAllMixerAttributeCapabilities(dev)
+            val bpCap = queryBitPerfectCapabilities(dev)
             val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
             val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().mapNotNull { bitsToAndroidEncoding(it) }
             val rateSupported = dev.sampleRates.contains(sampleRateHz) ||
                 profileRates.contains(sampleRateHz) ||
                 uacRates.contains(sampleRateHz) ||
-                mixerCap.allRates.contains(sampleRateHz)
+                bpCap.bitPerfectRates.contains(sampleRateHz)
             if (!rateSupported) return false
-            val encodings = (dev.encodings.toList() + profileEncodings + mixerCap.encodings + uacEncodings).distinct()
+            val encodings = (dev.encodings.toList() + profileEncodings + bpCap.encodings + uacEncodings).distinct()
             return encodings.isEmpty() || encodings.contains(encoding)
         }
         val minBufOk = try {
@@ -1907,14 +1883,13 @@ class UsbDacManager(private val context: Context) {
             false
         }
         if (minBufOk) return true
-        // Fallback check against device mixer / profile / UAC descriptors
         if (dev == null) return false
         val (profileRates, profileEncodings, _) = extractAudioProfileCapabilities(dev)
-        val mixerCap = queryAllMixerAttributeCapabilities(dev)
+        val bpCap = queryBitPerfectCapabilities(dev)
         val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
         val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().mapNotNull { bitsToAndroidEncoding(it) }
-        val allRates = dev.sampleRates.toList() + profileRates + mixerCap.allRates + uacRates
-        val allEncodings = dev.encodings.toList() + profileEncodings + mixerCap.encodings + uacEncodings
+        val allRates = dev.sampleRates.toList() + profileRates + bpCap.bitPerfectRates + uacRates
+        val allEncodings = dev.encodings.toList() + profileEncodings + bpCap.encodings + uacEncodings
         return allRates.contains(sampleRateHz) && allEncodings.contains(encoding)
     }
 
@@ -1930,111 +1905,48 @@ class UsbDacManager(private val context: Context) {
         info: AudioDeviceInfo,
         precomputedBitPerfectRates: List<Int>? = null
     ): List<Int> {
-        val mixerCap = queryAllMixerAttributeCapabilities(info)
-        val bpRates = precomputedBitPerfectRates ?: mixerCap.bitPerfectRates
+        val bpRates = precomputedBitPerfectRates ?: queryBitPerfectRates(info)
         val (profileRates, _, _) = extractAudioProfileCapabilities(info)
-        val reported = (info.sampleRates.filter { it > 0 } + profileRates + mixerCap.allRates + bpRates)
+        val reported = (info.sampleRates.filter { it > 0 } + profileRates + bpRates)
             .distinct()
             .sorted()
         if (reported.isNotEmpty()) return reported
         return probedRatesCache.getOrPut(info.id) {
-            STANDARD_AUDIOPHILE_RATES
-                .filter { rate -> isSafeAudioTrackProbeRate(rate) }
-                .filter { rate -> canOpenAudioTrack(rate, AudioFormat.ENCODING_PCM_16BIT) }
-                .ifEmpty { listOf(44100, 48000) }
+            val halRate = runCatching {
+                audioManager?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+            }.getOrNull()?.takeIf { it in 8000..384000 } ?: 48000
+            listOf(halRate)
         }
     }
 
     private fun queryBitPerfectRates(info: AudioDeviceInfo): List<Int> {
-        return queryAllMixerAttributeCapabilities(info).bitPerfectRates
+        return queryBitPerfectCapabilities(info).bitPerfectRates
     }
 
-    private fun queryAllMixerAttributeCapabilities(info: AudioDeviceInfo): MixerOrDirectCapabilities {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return MixerOrDirectCapabilities()
-        val manager = audioManager ?: return MixerOrDirectCapabilities()
+    private fun queryBitPerfectCapabilities(info: AudioDeviceInfo): BitPerfectHardwareCapabilities {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return BitPerfectHardwareCapabilities()
+        if (!isUsbAudioDevice(info)) return BitPerfectHardwareCapabilities()
+        val manager = audioManager ?: return BitPerfectHardwareCapabilities()
         return try {
-            val allAttrs = manager.getSupportedMixerAttributes(info)
-            val allRates = linkedSetOf<Int>()
+            val bpAttrs = manager.getSupportedMixerAttributes(info)
+                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
             val bpRates = linkedSetOf<Int>()
             val encodings = linkedSetOf<Int>()
             var maxCh = 2
-            for (attr in allAttrs) {
+            for (attr in bpAttrs) {
                 val fmt = attr.format
-                if (fmt.sampleRate > 0) {
-                    allRates.add(fmt.sampleRate)
-                    if (attr.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) {
-                        bpRates.add(fmt.sampleRate)
-                    }
-                }
+                if (fmt.sampleRate > 0) bpRates.add(fmt.sampleRate)
                 if (fmt.encoding > 0) encodings.add(fmt.encoding)
                 val ch = fmt.channelCount
                 if (ch in 1..16 && ch > maxCh) maxCh = ch
             }
-            MixerOrDirectCapabilities(
-                allRates = allRates.sorted(),
+            BitPerfectHardwareCapabilities(
                 bitPerfectRates = bpRates.sorted(),
                 encodings = encodings.toList(),
                 maxChannels = maxCh
             )
         } catch (_: Throwable) {
-            MixerOrDirectCapabilities()
-        }
-    }
-
-    private fun queryDirectPlaybackCapabilities(attrs: AudioAttributes): MixerOrDirectCapabilities {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return MixerOrDirectCapabilities()
-        val manager = audioManager ?: return MixerOrDirectCapabilities()
-        return try {
-            val rates = linkedSetOf<Int>()
-            val encodings = linkedSetOf<Int>()
-            var maxCh = 2
-
-            val directProfiles = runCatching { manager.getDirectProfilesForAttributes(attrs) }.getOrNull().orEmpty()
-            for (profile in directProfiles) {
-                val enc = profile.format
-                if (enc > 0) encodings.add(enc)
-                val profRates = profile.sampleRates.filter { it > 0 }
-                rates.addAll(profRates)
-                profile.channelMasks.forEach { mask ->
-                    val count = Integer.bitCount(mask)
-                    if (count in 1..16 && count > maxCh) maxCh = count
-                }
-            }
-
-            // Probe direct playback support for Hi-Res PCM encodings/rates via public Android 13+ AudioManager API
-            val pcmEncodings = listOf(
-                AudioFormat.ENCODING_PCM_16BIT,
-                AudioFormat.ENCODING_PCM_24BIT_PACKED,
-                AudioFormat.ENCODING_PCM_32BIT,
-                AudioFormat.ENCODING_PCM_FLOAT
-            )
-            for (rate in STANDARD_AUDIOPHILE_RATES) {
-                for (enc in pcmEncodings) {
-                    val fmt = runCatching {
-                        AudioFormat.Builder()
-                            .setSampleRate(rate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                            .setEncoding(enc)
-                            .build()
-                    }.getOrNull() ?: continue
-                    val support = runCatching {
-                        AudioManager.getDirectPlaybackSupport(fmt, attrs)
-                    }.getOrDefault(AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED)
-                    if (support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED) {
-                        rates.add(rate)
-                        encodings.add(enc)
-                    }
-                }
-            }
-
-            MixerOrDirectCapabilities(
-                allRates = rates.sorted(),
-                bitPerfectRates = emptyList(),
-                encodings = encodings.toList(),
-                maxChannels = maxCh
-            )
-        } catch (_: Throwable) {
-            MixerOrDirectCapabilities()
+            BitPerfectHardwareCapabilities()
         }
     }
 
