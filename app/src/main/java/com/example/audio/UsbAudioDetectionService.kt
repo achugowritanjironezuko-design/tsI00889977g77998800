@@ -280,11 +280,18 @@ class UsbAudioDetectionService : Service() {
         }
     }
 
-    fun scanConnectedUsbAudioDevices(autoRequestPermission: Boolean = true) {
+    fun scanConnectedUsbAudioDevices(
+        autoRequestPermission: Boolean = true,
+        forcePrompt: Boolean = false
+    ) {
         val app = application as? MeldAudioApp ?: return
+        if (forcePrompt) {
+            promptedDeviceKeys.clear()
+        }
 
         serviceScope.launch {
             runCatching {
+                app.usbDacManager.refreshAllSync()
                 val usbDevices = findConnectedUsbAudioDevices()
                 if (usbDevices.isEmpty()) {
                     currentTitle = "USB Extension Active"
@@ -411,6 +418,16 @@ class UsbAudioDetectionService : Service() {
         for (i in 0 until device.interfaceCount) {
             if (device.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_AUDIO) {
                 return true
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            for (c in 0 until device.configurationCount) {
+                val cfg = device.getConfiguration(c)
+                for (i in 0 until cfg.interfaceCount) {
+                    if (cfg.getInterface(i).interfaceClass == UsbConstants.USB_CLASS_AUDIO) {
+                        return true
+                    }
+                }
             }
         }
         return false

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -51,7 +52,25 @@ class UsbDacManager(private val context: Context) {
             val sampleRates: List<Int>,
             val bitResolutions: List<Int>,
             val uac2ClockIds: List<Int> = emptyList(),
+            val maxChannels: Int = 2,
+            val uac2ClockAcInterfaceMap: Map<Int, Int> = emptyMap(),
+            val usedAlsaFallback: Boolean = false
+        )
+
+        data class AlsaPlaybackCapabilities(
+            val sampleRates: List<Int>,
+            val bitResolutions: List<Int>,
             val maxChannels: Int = 2
+        )
+
+        private data class StreamingAltCapabilities(
+            val interfaceId: Int,
+            val altSetting: Int,
+            val rates: MutableSet<Int> = linkedSetOf(),
+            val bits: MutableSet<Int> = linkedSetOf(),
+            var maxChannels: Int = 2,
+            var hasOutEndpoint: Boolean = false,
+            var hasInEndpoint: Boolean = false
         )
 
         private val STANDARD_AUDIOPHILE_RATES = intArrayOf(
@@ -74,72 +93,269 @@ class UsbDacManager(private val context: Context) {
                 ((bytes[offset + 3].toInt() and 0xFF) shl 24)
         }
 
-        fun parseRawUacDescriptorBytes(raw: ByteArray): UacCapabilityProbe {
+        fun mergeEndpointProductName(halName: String, usbProductName: String?): String {
+            val cleanHal = halName.trim()
+            val cleanUsb = usbProductName?.trim().orEmpty()
+            if (cleanUsb.isBlank()) return cleanHal.ifBlank { "USB Audio DAC" }
+            if (cleanHal.isBlank()) return cleanUsb
+            val lowerHal = cleanHal.lowercase(Locale.US)
+            val isGenericHal = lowerHal == "usb audio" ||
+                lowerHal == "usb-c headset" ||
+                lowerHal == "usb headset" ||
+                lowerHal == "usb-c dac headset" ||
+                lowerHal == "usb audio dac" ||
+                lowerHal == "usb accessory" ||
+                lowerHal.startsWith("usb-audio") ||
+                lowerHal.startsWith("usb audio device")
+            return when {
+                isGenericHal -> cleanUsb
+                cleanUsb.equals(cleanHal, ignoreCase = true) -> cleanUsb
+                cleanHal.contains(cleanUsb, ignoreCase = true) -> cleanHal
+                cleanUsb.contains(cleanHal, ignoreCase = true) -> cleanUsb
+                else -> cleanHal
+            }
+        }
+
+        fun parseAlsaStreamProcText(streamText: String): AlsaPlaybackCapabilities {
             val rates = linkedSetOf<Int>()
             val bits = linkedSetOf<Int>()
-            val clockIds = linkedSetOf<Int>()
             var maxChannels = 2
+            var inPlaybackSection = false
+
+            for (rawLine in streamText.lineSequence()) {
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) continue
+                when {
+                    trimmed.startsWith("Playback:", ignoreCase = true) -> {
+                        inPlaybackSection = true
+                        continue
+                    }
+                    trimmed.startsWith("Capture:", ignoreCase = true) ||
+                        trimmed.startsWith("Recording:", ignoreCase = true) -> {
+                        inPlaybackSection = false
+                        continue
+                    }
+                }
+                if (!inPlaybackSection) continue
+
+                if (trimmed.startsWith("Format:", ignoreCase = true)) {
+                    val fmt = trimmed.substringAfter(':').trim().uppercase(Locale.US)
+                    if (fmt.contains("S16")) bits.add(16)
+                    if (fmt.contains("S24")) bits.add(24)
+                    if (fmt.contains("S32")) bits.add(32)
+                    if (fmt.contains("FLOAT")) bits.add(33)
+                } else if (trimmed.startsWith("Channels:", ignoreCase = true)) {
+                    val ch = trimmed.substringAfter(':').trim().toIntOrNull()
+                    if (ch != null && ch in 1..16 && ch > maxChannels) maxChannels = ch
+                } else if (trimmed.startsWith("Rates:", ignoreCase = true)) {
+                    val rateSpec = trimmed.substringAfter(':').trim()
+                    if (rateSpec.contains("continuous", ignoreCase = true)) {
+                        val nums = Regex("""\d{4,6}""").findAll(rateSpec)
+                            .mapNotNull { it.value.toIntOrNull() }
+                            .filter { it in 8000..768000 }
+                            .toList()
+                        if (nums.size >= 2) {
+                            val minR = nums.min()
+                            val maxR = nums.max()
+                            STANDARD_AUDIOPHILE_RATES.filter { it in minR..maxR }.forEach { rates.add(it) }
+                        }
+                    } else {
+                        Regex("""\d{4,6}""").findAll(rateSpec)
+                            .mapNotNull { it.value.toIntOrNull() }
+                            .filter { it in 8000..768000 }
+                            .forEach { rates.add(it) }
+                    }
+                }
+            }
+
+            return AlsaPlaybackCapabilities(
+                sampleRates = rates.sorted(),
+                bitResolutions = bits.sorted(),
+                maxChannels = maxChannels
+            )
+        }
+
+        fun parseRawUacDescriptorBytes(raw: ByteArray): UacCapabilityProbe {
+            val clockSourceIds = linkedSetOf<Int>()
+            val selectorInputClockIds = linkedSetOf<Int>()
+            val fallbackClockSelectorIds = linkedSetOf<Int>()
+            val clockAcIfMap = linkedMapOf<Int, Int>()
+
+            // Track linear interface/endpoint context when standard USB 0x04/0x05 headers are present
+            var sawInterfaceHeader = false
+            var currentIfClass = -1
+            var currentIfSubClass = -1
+            var currentIfId = 0
+            var currentAltSetting = 0
+            val altGroups = linkedMapOf<Long, StreamingAltCapabilities>()
+            val unclassifiedRates = linkedSetOf<Int>()
+            val unclassifiedBits = linkedSetOf<Int>()
+            var unclassifiedMaxCh = 2
+
+            fun currentStreamingGroup(): StreamingAltCapabilities? {
+                if (!sawInterfaceHeader || currentIfSubClass != 2) return null
+                val key = ((currentIfId.toLong() and 0xFFL) shl 8) or (currentAltSetting.toLong() and 0xFFL)
+                return altGroups.getOrPut(key) {
+                    StreamingAltCapabilities(interfaceId = currentIfId, altSetting = currentAltSetting)
+                }
+            }
 
             var offset = 0
             while (offset + 1 < raw.size) {
                 val len = raw[offset].toInt() and 0xFF
                 if (len < 2 || offset + len > raw.size) break
                 val descType = raw[offset + 1].toInt() and 0xFF
-                if (descType == 0x24 && len >= 4) {
+
+                if (descType == 0x04 && len >= 9) {
+                    // Standard Interface Descriptor
+                    sawInterfaceHeader = true
+                    currentIfId = raw[offset + 2].toInt() and 0xFF
+                    currentAltSetting = raw[offset + 3].toInt() and 0xFF
+                    currentIfClass = raw[offset + 5].toInt() and 0xFF
+                    currentIfSubClass = raw[offset + 6].toInt() and 0xFF
+                } else if (descType == 0x05 && len >= 7) {
+                    // Standard Endpoint Descriptor
+                    if (currentIfClass == UsbConstants.USB_CLASS_AUDIO && currentIfSubClass == 2) {
+                        val epAddr = raw[offset + 2].toInt() and 0xFF
+                        val group = currentStreamingGroup()
+                        if ((epAddr and 0x80) == 0) {
+                            group?.hasOutEndpoint = true
+                        } else {
+                            group?.hasInEndpoint = true
+                        }
+                    }
+                } else if (descType == 0x24 && len >= 4) {
                     val subType = raw[offset + 2].toInt() and 0xFF
-                    // UAC 2.0 Clock Source (0x0A) & Clock Selector (0x0B) entity descriptors
-                    if ((subType == 0x0A || subType == 0x0B) && len >= 7) {
-                        val clockId = raw[offset + 3].toInt() and 0xFF
-                        if (clockId > 0) clockIds.add(clockId)
-                    }
-                    // AudioStreaming AS_GENERAL (0x01) for UAC2 channel count (bNrChannels at +10)
-                    if (subType == 0x01 && len >= 16) {
-                        val ch = raw[offset + 10].toInt() and 0xFF
-                        if (ch in 1..16 && ch > maxChannels) maxChannels = ch
-                    }
-                    // AudioStreaming FORMAT_TYPE (0x02), FORMAT_TYPE_I (0x01)
-                    if (subType == 0x02 && len >= 6) {
-                        val formatType = raw[offset + 3].toInt() and 0xFF
-                        if (formatType == 0x01) {
-                            if (len >= 11) {
-                                // UAC 1.0 FORMAT_TYPE_I
-                                val ch = raw[offset + 4].toInt() and 0xFF
-                                if (ch in 1..16 && ch > maxChannels) maxChannels = ch
-                                val subFrameSize = raw[offset + 5].toInt() and 0xFF
-                                val rawBitRes = raw[offset + 6].toInt() and 0xFF
-                                val inferredBits = when {
-                                    rawBitRes in listOf(16, 24, 32) -> rawBitRes
-                                    subFrameSize in 2..4 -> subFrameSize * 8
-                                    else -> 0
-                                }
-                                if (inferredBits > 0) bits.add(inferredBits)
-                                val samFreqType = raw[offset + 7].toInt() and 0xFF
-                                if (samFreqType == 0 && len >= 14) {
-                                    val minRate = read24Le(raw, offset + 8)
-                                    val maxRate = read24Le(raw, offset + 11)
-                                    STANDARD_AUDIOPHILE_RATES
-                                        .filter { it in minRate..maxRate }
-                                        .forEach { rates.add(it) }
-                                } else {
-                                    var pos = offset + 8
-                                    repeat(samFreqType) {
-                                        if (pos + 2 < offset + len) {
-                                            val r = read24Le(raw, pos)
-                                            if (r in 8000..768000) rates.add(r)
-                                        }
-                                        pos += 3
+                    val inAudioControl = !sawInterfaceHeader ||
+                        (currentIfClass == UsbConstants.USB_CLASS_AUDIO && currentIfSubClass == 1)
+                    val inAudioStreaming = !sawInterfaceHeader ||
+                        (currentIfClass == UsbConstants.USB_CLASS_AUDIO && currentIfSubClass == 2)
+
+                    if (inAudioControl) {
+                        // UAC 2.0 Clock Source (0x0A)
+                        if (subType == 0x0A && len >= 7) {
+                            val clockId = raw[offset + 3].toInt() and 0xFF
+                            if (clockId > 0) {
+                                clockSourceIds.add(clockId)
+                                clockAcIfMap[clockId] = currentIfId
+                            }
+                        }
+                        // UAC 2.0 Clock Selector (0x0B): resolve its input baCSourceID pins too
+                        if (subType == 0x0B && len >= 7) {
+                            val selectorId = raw[offset + 3].toInt() and 0xFF
+                            val nrInPins = raw[offset + 4].toInt() and 0xFF
+                            for (pin in 0 until nrInPins) {
+                                val pinIdx = offset + 5 + pin
+                                if (pinIdx < offset + len) {
+                                    val srcClockId = raw[pinIdx].toInt() and 0xFF
+                                    if (srcClockId > 0) {
+                                        selectorInputClockIds.add(srcClockId)
+                                        clockAcIfMap.putIfAbsent(srcClockId, currentIfId)
                                     }
                                 }
-                            } else if (len == 6) {
-                                // UAC 2.0 Type I format descriptor: bSubslotSize at +4, bBitResolution at +5
-                                val subslotSize = raw[offset + 4].toInt() and 0xFF
-                                val rawBitRes = raw[offset + 5].toInt() and 0xFF
-                                val inferredBits = when {
-                                    rawBitRes in listOf(16, 24, 32) -> rawBitRes
-                                    subslotSize in 2..4 -> subslotSize * 8
-                                    else -> 0
+                            }
+                            if (selectorId > 0) {
+                                fallbackClockSelectorIds.add(selectorId)
+                                clockAcIfMap.putIfAbsent(selectorId, currentIfId)
+                            }
+                        }
+                        // UAC 2.0 Clock Multiplier (0x0C): source clock ID at +4
+                        if (subType == 0x0C && len >= 7) {
+                            val multId = raw[offset + 3].toInt() and 0xFF
+                            val srcId = raw[offset + 4].toInt() and 0xFF
+                            if (srcId > 0) {
+                                selectorInputClockIds.add(srcId)
+                                clockAcIfMap.putIfAbsent(srcId, currentIfId)
+                            }
+                            if (multId > 0) {
+                                selectorInputClockIds.add(multId)
+                                clockAcIfMap.putIfAbsent(multId, currentIfId)
+                            }
+                        }
+                    }
+
+                    if (inAudioStreaming) {
+                        val group = currentStreamingGroup()
+                        // AudioStreaming AS_GENERAL (0x01) for UAC 2.0 channel count (bNrChannels at +10)
+                        if (subType == 0x01 && len >= 16) {
+                            val ch = raw[offset + 10].toInt() and 0xFF
+                            if (ch in 1..16) {
+                                if (group != null) {
+                                    if (ch > group.maxChannels) group.maxChannels = ch
+                                } else if (ch > unclassifiedMaxCh) {
+                                    unclassifiedMaxCh = ch
                                 }
-                                if (inferredBits > 0) bits.add(inferredBits)
+                            }
+                        }
+                        // AudioStreaming FORMAT_TYPE (0x02), FORMAT_TYPE_I (0x01)
+                        if (subType == 0x02 && len >= 6) {
+                            val formatType = raw[offset + 3].toInt() and 0xFF
+                            if (formatType == 0x01) {
+                                if (len >= 11) {
+                                    // UAC 1.0 FORMAT_TYPE_I
+                                    val ch = raw[offset + 4].toInt() and 0xFF
+                                    if (ch in 1..16) {
+                                        if (group != null) {
+                                            if (ch > group.maxChannels) group.maxChannels = ch
+                                        } else if (ch > unclassifiedMaxCh) {
+                                            unclassifiedMaxCh = ch
+                                        }
+                                    }
+                                    val subFrameSize = raw[offset + 5].toInt() and 0xFF
+                                    val rawBitRes = raw[offset + 6].toInt() and 0xFF
+                                    val inferredBits = when {
+                                        rawBitRes in listOf(16, 24, 32) -> rawBitRes
+                                        subFrameSize in 2..4 -> subFrameSize * 8
+                                        else -> 0
+                                    }
+                                    if (inferredBits > 0) {
+                                        if (group != null) group.bits.add(inferredBits) else unclassifiedBits.add(inferredBits)
+                                    }
+                                    val samFreqType = raw[offset + 7].toInt() and 0xFF
+                                    if (samFreqType == 0 && len >= 14) {
+                                        val minRate = read24Le(raw, offset + 8)
+                                        val maxRate = read24Le(raw, offset + 11)
+                                        if (minRate in 8000..768000 && maxRate in minRate..768000) {
+                                            val matched = STANDARD_AUDIOPHILE_RATES.filter { it in minRate..maxRate }
+                                            if (matched.isNotEmpty()) {
+                                                matched.forEach { r ->
+                                                    if (group != null) group.rates.add(r) else unclassifiedRates.add(r)
+                                                }
+                                            } else {
+                                                if (group != null) {
+                                                    group.rates.add(minRate)
+                                                    group.rates.add(maxRate)
+                                                } else {
+                                                    unclassifiedRates.add(minRate)
+                                                    unclassifiedRates.add(maxRate)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        var pos = offset + 8
+                                        repeat(samFreqType) {
+                                            if (pos + 2 < offset + len) {
+                                                val r = read24Le(raw, pos)
+                                                if (r in 8000..768000) {
+                                                    if (group != null) group.rates.add(r) else unclassifiedRates.add(r)
+                                                }
+                                            }
+                                            pos += 3
+                                        }
+                                    }
+                                } else if (len == 6) {
+                                    // UAC 2.0 Type I format descriptor: bSubslotSize at +4, bBitResolution at +5
+                                    val subslotSize = raw[offset + 4].toInt() and 0xFF
+                                    val rawBitRes = raw[offset + 5].toInt() and 0xFF
+                                    val inferredBits = when {
+                                        rawBitRes in listOf(16, 24, 32) -> rawBitRes
+                                        subslotSize in 2..4 -> subslotSize * 8
+                                        else -> 0
+                                    }
+                                    if (inferredBits > 0) {
+                                        if (group != null) group.bits.add(inferredBits) else unclassifiedBits.add(inferredBits)
+                                    }
+                                }
                             }
                         }
                     }
@@ -147,11 +363,35 @@ class UsbDacManager(private val context: Context) {
                 offset += len
             }
 
+            val rates = linkedSetOf<Int>().apply { addAll(unclassifiedRates) }
+            val bits = linkedSetOf<Int>().apply { addAll(unclassifiedBits) }
+            var maxChannels = unclassifiedMaxCh
+
+            if (altGroups.isNotEmpty()) {
+                val outGroups = altGroups.values.filter { it.hasOutEndpoint }
+                // Exclude mic/recording-only alt settings when playback OUT groups are present
+                val selectedGroups = outGroups.ifEmpty {
+                    altGroups.values.filter { !it.hasInEndpoint }.ifEmpty { altGroups.values.toList() }
+                }
+                for (grp in selectedGroups) {
+                    rates.addAll(grp.rates)
+                    bits.addAll(grp.bits)
+                    if (grp.maxChannels > maxChannels) maxChannels = grp.maxChannels
+                }
+            }
+
+            val orderedClocks = linkedSetOf<Int>().apply {
+                addAll(clockSourceIds)
+                addAll(selectorInputClockIds)
+                if (isEmpty()) addAll(fallbackClockSelectorIds)
+            }
+
             return UacCapabilityProbe(
                 sampleRates = rates.sorted(),
                 bitResolutions = bits.sorted(),
-                uac2ClockIds = clockIds.toList(),
-                maxChannels = maxChannels
+                uac2ClockIds = orderedClocks.toList(),
+                maxChannels = maxChannels,
+                uac2ClockAcInterfaceMap = clockAcIfMap
             )
         }
 
@@ -365,11 +605,12 @@ class UsbDacManager(private val context: Context) {
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            refreshEndpointsAsync()
             val addedUsb = addedDevices?.any { isUsbAudioDevice(it) } == true
             if (addedUsb) {
-                refreshUsbHardwareDevicesAsync()
+                refreshAll()
                 onManualScanRequestedCallback?.invoke()
+            } else {
+                refreshEndpointsAsync()
             }
             addedDevices?.firstOrNull {
                 isUsbAudioDevice(it) || isAuxWiredDevice(it) || isBluetoothHeadphoneDevice(it)
@@ -379,6 +620,7 @@ class UsbDacManager(private val context: Context) {
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            val removedUsb = removedDevices?.any { isUsbAudioDevice(it) } == true
             removedDevices?.forEach { removed ->
                 probedRatesCache.remove(removed.id)
                 if (removed.id == selectedDeviceId) {
@@ -388,7 +630,11 @@ class UsbDacManager(private val context: Context) {
                     clearBitPerfectMixer()
                 }
             }
-            refreshEndpointsAsync()
+            if (removedUsb) {
+                refreshAll()
+            } else {
+                refreshEndpointsAsync()
+            }
         }
     }
 
@@ -405,10 +651,10 @@ class UsbDacManager(private val context: Context) {
                         } else {
                             "USB Host permission denied for ${device.productName ?: device.deviceName}"
                         }
-                        refreshUsbHardwareDevicesAsync()
+                        refreshAll()
                         onUsbPermissionResultCallback?.invoke(device, verifiedGranted)
                     } else {
-                        refreshUsbHardwareDevicesAsync()
+                        refreshAll()
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
@@ -645,102 +891,156 @@ class UsbDacManager(private val context: Context) {
     private fun refreshEndpointsSync() {
         synchronized(syncLock) {
             val manager = audioManager ?: return
-        try {
-            val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            if (selectedDeviceId != null && outputs.none { it.id == selectedDeviceId }) {
-                selectedDeviceId = null
-            }
-            val activeSelected = selectedDeviceId
-                ?: outputs.firstOrNull { isUsbAudioDevice(it) }?.id
-                ?: outputs.firstOrNull { isAuxWiredDevice(it) }?.id
-                ?: outputs.firstOrNull()?.id
+            try {
+                val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                if (selectedDeviceId != null && outputs.none { it.id == selectedDeviceId }) {
+                    selectedDeviceId = null
+                }
+                val activeSelected = selectedDeviceId
+                    ?: outputs.firstOrNull { isUsbAudioDevice(it) }?.id
+                    ?: outputs.firstOrNull { isAuxWiredDevice(it) }?.id
+                    ?: outputs.firstOrNull()?.id
 
-            val usbHardwareSnapshot = _usbHardwareDevices.value
-            val mapped = outputs.map { info ->
-                val (profileRates, profileEncodings, profileMaxChannels) = extractAudioProfileCapabilities(info)
-                val reportedRates = (info.sampleRates.filter { it > 0 } + profileRates).distinct().sorted()
-                val bitPerfectRates = queryBitPerfectRates(info)
-                val matchingUsbHw = matchUsbHardwareForAudioDevice(info, usbHardwareSnapshot)
-                val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
-                val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().map { "${it}-bit PCM" }
-                val baseRates = if (reportedRates.isNotEmpty()) {
-                    (reportedRates + bitPerfectRates)
+                val routedMediaDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runCatching { manager.getAudioDevicesForAttributes(mediaAttributes).firstOrNull() }.getOrNull()
                 } else {
-                    (probeSupportedSampleRates(info, bitPerfectRates) + bitPerfectRates)
-                }
-                val rates = (baseRates + uacRates).distinct().sorted()
-                val encodings = (
-                    info.encodings.toList().mapNotNull { encodingLabel(it) } +
-                        profileEncodings.mapNotNull { encodingLabel(it) } +
-                        uacEncodings
-                    )
-                    .distinct()
-                    .ifEmpty { listOf("16-bit PCM", "32-bit Float") }
-                val maxChannels = maxOf(
-                    info.channelCounts.maxOrNull() ?: 2,
-                    profileMaxChannels
-                )
-                val detectionSource = when {
-                    bitPerfectRates.isNotEmpty() && uacRates.isNotEmpty() ->
-                        "Bit-Perfect Mixer + USB UAC Descriptor"
-                    uacRates.isNotEmpty() && profileRates.isNotEmpty() ->
-                        "USB UAC Descriptor + Android AudioProfile"
-                    uacRates.isNotEmpty() ->
-                        "USB UAC Hardware Descriptor + AudioDeviceInfo"
-                    bitPerfectRates.isNotEmpty() ->
-                        "Bit-Perfect Mixer + AudioDeviceInfo HAL"
-                    profileRates.isNotEmpty() ->
-                        "AudioProfile Hardware Descriptor"
-                    reportedRates.isNotEmpty() ->
-                        "AudioDeviceInfo Hardware Descriptor"
-                    else ->
-                        "AudioTrack HAL Probe"
+                    null
                 }
 
-                AudioOutputEndpoint(
-                    deviceId = info.id,
-                    productName = info.productName?.toString()?.takeIf { it.isNotBlank() }
-                        ?: deviceTypeLabel(info.type),
-                    category = categorizeDevice(info.type),
-                    typeCode = info.type,
-                    typeLabel = deviceTypeLabel(info.type),
-                    supportedSampleRates = rates,
-                    maxSupportedSampleRateHz = rates.maxOrNull() ?: 48000,
-                    supportedEncodings = encodings,
-                    maxChannels = maxChannels,
-                    supportsBitPerfectMixer = bitPerfectRates.isNotEmpty(),
-                    bitPerfectMixerRates = bitPerfectRates,
-                    detectionSource = detectionSource,
-                    isSelected = info.id == activeSelected
-                )
-            }.sortedWith(
-                compareBy<AudioOutputEndpoint> {
-                    when (it.category) {
-                        OutputEndpointCategory.USB_DAC -> 0
-                        OutputEndpointCategory.AUX_WIRED -> 1
-                        OutputEndpointCategory.BLUETOOTH -> 2
-                        OutputEndpointCategory.SPEAKER -> 3
-                        OutputEndpointCategory.OTHER -> 4
+                val usbHardwareSnapshot = _usbHardwareDevices.value
+                val mapped = outputs.map { info ->
+                    val (profileRates, profileEncodings, profileMaxChannels) = extractAudioProfileCapabilities(info)
+                    val mixerCap = queryAllMixerAttributeCapabilities(info)
+                    val directCap = if (routedMediaDevice != null && info.id == routedMediaDevice.id) {
+                        queryDirectPlaybackCapabilities(mediaAttributes)
+                    } else {
+                        MixerOrDirectCapabilities()
                     }
-                }.thenBy { it.productName }
-            )
-            _outputEndpoints.value = mapped
+                    val matchingUsbHw = matchUsbHardwareForAudioDevice(info, usbHardwareSnapshot)
+                    val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
+                    val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().map { bits ->
+                        if (bits == 33) "32-bit Float" else "${bits}-bit PCM"
+                    }
 
-            val routedInfo = resolveActiveAudioDeviceInfo(manager, outputs)
-            _activeOutputRoute.value = if (routedInfo != null) {
-                val rawProduct = routedInfo.productName?.toString()?.takeIf { it.isNotBlank() }
-                    ?: deviceTypeLabel(routedInfo.type)
-                classifyEndpoint(
-                    typeCode = routedInfo.type,
-                    productName = rawProduct,
-                    deviceId = routedInfo.id
+                    val reportedRates = (
+                        info.sampleRates.filter { it > 0 } +
+                            profileRates +
+                            mixerCap.allRates +
+                            directCap.allRates
+                        ).distinct().sorted()
+                    val bitPerfectRates = mixerCap.bitPerfectRates
+                    val baseRates = if (reportedRates.isNotEmpty()) {
+                        reportedRates
+                    } else {
+                        probeSupportedSampleRates(info, bitPerfectRates)
+                    }
+                    val rates = (baseRates + uacRates).distinct().sorted()
+
+                    val encodings = (
+                        info.encodings.toList().mapNotNull { encodingLabel(it) } +
+                            profileEncodings.mapNotNull { encodingLabel(it) } +
+                            mixerCap.encodings.mapNotNull { encodingLabel(it) } +
+                            directCap.encodings.mapNotNull { encodingLabel(it) } +
+                            uacEncodings
+                        )
+                        .distinct()
+                        .sortedBy { encodingSortOrder(it) }
+                        .ifEmpty { listOf("16-bit PCM", "32-bit Float") }
+
+                    val maxChannels = maxOf(
+                        info.channelCounts.maxOrNull() ?: 2,
+                        profileMaxChannels,
+                        mixerCap.maxChannels,
+                        directCap.maxChannels
+                    )
+
+                    val hasHigherMixerOrDirect = (mixerCap.allRates.maxOrNull() ?: 0) > 48000 ||
+                        (directCap.allRates.maxOrNull() ?: 0) > 48000 ||
+                        mixerCap.encodings.any {
+                            it == AudioFormat.ENCODING_PCM_24BIT_PACKED || it == AudioFormat.ENCODING_PCM_32BIT
+                        } ||
+                        directCap.encodings.any {
+                            it == AudioFormat.ENCODING_PCM_24BIT_PACKED || it == AudioFormat.ENCODING_PCM_32BIT
+                        }
+
+                    val detectionSource = when {
+                        bitPerfectRates.isNotEmpty() && uacRates.isNotEmpty() ->
+                            "Bit-Perfect Mixer + USB UAC Descriptor"
+                        uacRates.isNotEmpty() && (profileRates.isNotEmpty() || hasHigherMixerOrDirect) ->
+                            "USB UAC Descriptor + Android AudioHAL"
+                        uacRates.isNotEmpty() ->
+                            "USB UAC Hardware Descriptor + AudioDeviceInfo"
+                        bitPerfectRates.isNotEmpty() ->
+                            "Bit-Perfect Mixer + AudioDeviceInfo HAL"
+                        directCap.allRates.isNotEmpty() && hasHigherMixerOrDirect ->
+                            "Direct Playback Profile + Android AudioHAL"
+                        mixerCap.allRates.isNotEmpty() && hasHigherMixerOrDirect ->
+                            "MixerAttributes + AudioDeviceInfo HAL"
+                        profileRates.isNotEmpty() ->
+                            "AudioProfile Hardware Descriptor"
+                        reportedRates.isNotEmpty() ->
+                            "AudioDeviceInfo Hardware Descriptor"
+                        else ->
+                            "AudioTrack HAL Probe"
+                    }
+
+                    val rawProduct = info.productName?.toString()?.takeIf { it.isNotBlank() }
+                        ?: deviceTypeLabel(info.type)
+                    val displayName = if (matchingUsbHw != null) {
+                        mergeEndpointProductName(rawProduct, matchingUsbHw.productName)
+                    } else {
+                        rawProduct
+                    }
+
+                    AudioOutputEndpoint(
+                        deviceId = info.id,
+                        productName = displayName,
+                        category = categorizeDevice(info.type),
+                        typeCode = info.type,
+                        typeLabel = deviceTypeLabel(info.type),
+                        supportedSampleRates = rates,
+                        maxSupportedSampleRateHz = rates.maxOrNull() ?: 48000,
+                        supportedEncodings = encodings,
+                        maxChannels = maxChannels,
+                        supportsBitPerfectMixer = bitPerfectRates.isNotEmpty(),
+                        bitPerfectMixerRates = bitPerfectRates,
+                        detectionSource = detectionSource,
+                        isSelected = info.id == activeSelected
+                    )
+                }.sortedWith(
+                    compareBy<AudioOutputEndpoint> {
+                        when (it.category) {
+                            OutputEndpointCategory.USB_DAC -> 0
+                            OutputEndpointCategory.AUX_WIRED -> 1
+                            OutputEndpointCategory.BLUETOOTH -> 2
+                            OutputEndpointCategory.SPEAKER -> 3
+                            OutputEndpointCategory.OTHER -> 4
+                        }
+                    }.thenBy { it.productName }
                 )
-            } else {
-                ActiveOutputRoute()
+                _outputEndpoints.value = mapped
+
+                val routedInfo = resolveActiveAudioDeviceInfo(manager, outputs)
+                _activeOutputRoute.value = if (routedInfo != null) {
+                    val matchedUsb = matchUsbHardwareForAudioDevice(routedInfo, usbHardwareSnapshot)
+                    val rawProduct = routedInfo.productName?.toString()?.takeIf { it.isNotBlank() }
+                        ?: deviceTypeLabel(routedInfo.type)
+                    val displayProduct = if (matchedUsb != null) {
+                        mergeEndpointProductName(rawProduct, matchedUsb.productName)
+                    } else {
+                        rawProduct
+                    }
+                    classifyEndpoint(
+                        typeCode = routedInfo.type,
+                        productName = displayProduct,
+                        deviceId = routedInfo.id
+                    )
+                } else {
+                    ActiveOutputRoute()
+                }
+                _routeEpoch.update { it + 1L }
+            } catch (_: Throwable) {
             }
-            _routeEpoch.update { it + 1L }
-        } catch (_: Throwable) {
-        }
         }
     }
 
@@ -777,92 +1077,118 @@ class UsbDacManager(private val context: Context) {
         }
     }
 
+    private fun collectDeviceInterfaces(dev: UsbDevice): List<UsbInterface> {
+        if (dev.interfaceCount > 0) {
+            return (0 until dev.interfaceCount).map { dev.getInterface(it) }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && dev.configurationCount > 0) {
+            val out = mutableListOf<UsbInterface>()
+            for (c in 0 until dev.configurationCount) {
+                val cfg = dev.getConfiguration(c)
+                for (i in 0 until cfg.interfaceCount) {
+                    out.add(cfg.getInterface(i))
+                }
+            }
+            return out
+        }
+        return emptyList()
+    }
+
+    private fun hasUsbAudioInterface(dev: UsbDevice): Boolean {
+        if (dev.deviceClass == UsbConstants.USB_CLASS_AUDIO) return true
+        return collectDeviceInterfaces(dev).any { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO }
+    }
+
     private fun refreshUsbHardwareDevicesSync() {
         synchronized(usbClaimLock) {
             val manager = usbManager ?: run {
                 _usbHardwareDevices.value = emptyList()
                 return
             }
-        try {
-            val list = manager.deviceList.values
-                .filter { dev ->
-                    dev.deviceClass == UsbConstants.USB_CLASS_AUDIO ||
-                        (0 until dev.interfaceCount).any { idx ->
-                            dev.getInterface(idx).interfaceClass == UsbConstants.USB_CLASS_AUDIO
-                        }
-                }
-                .map { dev ->
-                    val interfaces = (0 until dev.interfaceCount).map { i ->
-                        val intf = dev.getInterface(i)
-                        var hasIsocOut = false
-                        var maxPkt = 0
-                        for (e in 0 until intf.endpointCount) {
-                            val ep = intf.getEndpoint(e)
-                            if (ep.type == UsbConstants.USB_ENDPOINT_XFER_ISOC &&
-                                ep.direction == UsbConstants.USB_DIR_OUT
-                            ) {
-                                hasIsocOut = true
+            try {
+                val list = manager.deviceList.values
+                    .filter { hasUsbAudioInterface(it) }
+                    .map { dev ->
+                        val rawInterfaces = collectDeviceInterfaces(dev)
+                        val interfaces = rawInterfaces.map { intf ->
+                            var hasIsocOut = false
+                            var maxPkt = 0
+                            for (e in 0 until intf.endpointCount) {
+                                val ep = intf.getEndpoint(e)
+                                if (ep.type == UsbConstants.USB_ENDPOINT_XFER_ISOC &&
+                                    ep.direction == UsbConstants.USB_DIR_OUT
+                                ) {
+                                    hasIsocOut = true
+                                }
+                                if (ep.maxPacketSize > maxPkt) maxPkt = ep.maxPacketSize
                             }
-                            if (ep.maxPacketSize > maxPkt) maxPkt = ep.maxPacketSize
+                            val clsLabel = when {
+                                intf.interfaceClass == UsbConstants.USB_CLASS_AUDIO && intf.interfaceSubclass == 1 ->
+                                    "Audio Control"
+                                intf.interfaceClass == UsbConstants.USB_CLASS_AUDIO && intf.interfaceSubclass == 2 ->
+                                    "Audio Streaming"
+                                intf.interfaceClass == UsbConstants.USB_CLASS_AUDIO && intf.interfaceSubclass == 3 ->
+                                    "MIDI Streaming"
+                                intf.interfaceClass == UsbConstants.USB_CLASS_HID ->
+                                    "HID Volume/Controls"
+                                else -> "Class ${intf.interfaceClass}"
+                            }
+                            UsbInterfaceDescriptorInfo(
+                                interfaceId = intf.id,
+                                interfaceClass = intf.interfaceClass,
+                                interfaceSubclass = intf.interfaceSubclass,
+                                interfaceProtocol = intf.interfaceProtocol,
+                                alternateSetting = intf.alternateSetting,
+                                endpointCount = intf.endpointCount,
+                                hasIsochronousOut = hasIsocOut,
+                                maxPacketSizeBytes = maxPkt,
+                                classLabel = clsLabel
+                            )
                         }
-                        val clsLabel = when {
-                            intf.interfaceClass == UsbConstants.USB_CLASS_AUDIO && intf.interfaceSubclass == 1 ->
-                                "Audio Control"
-                            intf.interfaceClass == UsbConstants.USB_CLASS_AUDIO && intf.interfaceSubclass == 2 ->
-                                "Audio Streaming"
-                            intf.interfaceClass == UsbConstants.USB_CLASS_AUDIO && intf.interfaceSubclass == 3 ->
-                                "MIDI Streaming"
-                            intf.interfaceClass == UsbConstants.USB_CLASS_HID ->
-                                "HID Volume/Controls"
-                            else -> "Class ${intf.interfaceClass}"
+
+                        val uacVer = when {
+                            interfaces.any { it.interfaceProtocol == 0x30 } -> "UAC 3.0"
+                            interfaces.any { it.interfaceProtocol == 0x20 } -> "UAC 2.0 (Hi-Res)"
+                            else -> "UAC 1.0"
                         }
-                        UsbInterfaceDescriptorInfo(
-                            interfaceId = intf.id,
-                            interfaceClass = intf.interfaceClass,
-                            interfaceSubclass = intf.interfaceSubclass,
-                            interfaceProtocol = intf.interfaceProtocol,
-                            alternateSetting = intf.alternateSetting,
-                            endpointCount = intf.endpointCount,
-                            hasIsochronousOut = hasIsocOut,
-                            maxPacketSizeBytes = maxPkt,
-                            classLabel = clsLabel
+
+                        val hasPerm = manager.hasPermission(dev)
+                        val uacParsed = if (hasPerm) {
+                            parseUacDescriptors(manager, dev)
+                        } else {
+                            // Even before USB Host consent, read ALSA /proc/asound stream0 if world-readable
+                            readAlsaUsbPlaybackCapabilities(dev.vendorId, dev.productId, dev.productName)
+                                ?.let { alsa ->
+                                    UacCapabilityProbe(
+                                        sampleRates = alsa.sampleRates,
+                                        bitResolutions = alsa.bitResolutions,
+                                        maxChannels = alsa.maxChannels,
+                                        usedAlsaFallback = true
+                                    )
+                                } ?: UacCapabilityProbe(emptyList(), emptyList())
+                        }
+
+                        val claimedIntfId = claimedExclusiveInterfaces[dev.deviceName]
+                        UsbDacHardwareInfo(
+                            deviceKey = dev.deviceName,
+                            usbDeviceId = dev.deviceId,
+                            productName = dev.productName?.takeIf { it.isNotBlank() } ?: "USB Audio DAC",
+                            manufacturerName = dev.manufacturerName?.takeIf { it.isNotBlank() } ?: "USB Audio Class",
+                            vendorIdHex = String.format(Locale.US, "0x%04X", dev.vendorId),
+                            productIdHex = String.format(Locale.US, "0x%04X", dev.productId),
+                            deviceClass = dev.deviceClass,
+                            uacVersionLabel = uacVer,
+                            hasPermission = hasPerm,
+                            isExclusiveClaimed = claimedIntfId != null,
+                            claimedInterfaceId = claimedIntfId,
+                            uacDetectedSampleRates = uacParsed.sampleRates,
+                            uacBitResolutions = uacParsed.bitResolutions,
+                            interfaces = interfaces
                         )
                     }
-
-                    val uacVer = when {
-                        interfaces.any { it.interfaceProtocol == 0x30 } -> "UAC 3.0"
-                        interfaces.any { it.interfaceProtocol == 0x20 } -> "UAC 2.0 (Hi-Res)"
-                        else -> "UAC 1.0"
-                    }
-
-                    val hasPerm = manager.hasPermission(dev)
-                    val uacParsed = if (hasPerm) {
-                        parseUacDescriptors(manager, dev)
-                    } else {
-                        UacCapabilityProbe(emptyList(), emptyList())
-                    }
-
-                    val claimedIntfId = claimedExclusiveInterfaces[dev.deviceName]
-                    UsbDacHardwareInfo(
-                        deviceKey = dev.deviceName,
-                        usbDeviceId = dev.deviceId,
-                        productName = dev.productName ?: "USB Audio DAC",
-                        manufacturerName = dev.manufacturerName ?: "USB Audio Class",
-                        vendorIdHex = String.format(Locale.US, "0x%04X", dev.vendorId),
-                        productIdHex = String.format(Locale.US, "0x%04X", dev.productId),
-                        deviceClass = dev.deviceClass,
-                        uacVersionLabel = uacVer,
-                        hasPermission = hasPerm,
-                        isExclusiveClaimed = claimedIntfId != null,
-                        claimedInterfaceId = claimedIntfId,
-                        uacDetectedSampleRates = uacParsed.sampleRates,
-                        uacBitResolutions = uacParsed.bitResolutions,
-                        interfaces = interfaces
-                    )
-                }
-            _usbHardwareDevices.value = list
-        } catch (_: Throwable) {
-        }
+                _usbHardwareDevices.value = list
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -917,12 +1243,66 @@ class UsbDacManager(private val context: Context) {
         }
     }
 
+    private fun readAlsaUsbPlaybackCapabilities(
+        vendorId: Int,
+        productId: Int,
+        productName: String?
+    ): AlsaPlaybackCapabilities? {
+        return try {
+            val asoundDir = File("/proc/asound")
+            if (!asoundDir.exists() || !asoundDir.isDirectory) return null
+            val targetUsbId = String.format(Locale.US, "%04x:%04x", vendorId and 0xFFFF, productId and 0xFFFF)
+            val cardDirs = asoundDir.listFiles { f -> f.isDirectory && f.name.startsWith("card") } ?: return null
+            val cleanProd = productName?.trim().orEmpty()
+
+            val rates = linkedSetOf<Int>()
+            val bits = linkedSetOf<Int>()
+            var maxChannels = 2
+            var foundCardMatch = false
+
+            for (cardDir in cardDirs) {
+                val usbidFile = File(cardDir, "usbid")
+                val idMatch = runCatching {
+                    usbidFile.canRead() && usbidFile.readText().trim().equals(targetUsbId, ignoreCase = true)
+                }.getOrDefault(false)
+
+                val streamFiles = cardDir.listFiles { f -> f.isFile && f.name.startsWith("stream") }.orEmpty()
+                for (sf in streamFiles) {
+                    val content = runCatching { if (sf.canRead()) sf.readText() else null }.getOrNull() ?: continue
+                    val nameMatch = cleanProd.isNotBlank() && content.contains(cleanProd, ignoreCase = true)
+                    val looksLikeUsbCard = content.contains("USB Audio", ignoreCase = true) || usbidFile.exists()
+                    if (idMatch || nameMatch || (!foundCardMatch && looksLikeUsbCard && targetUsbId == "0000:0000")) {
+                        val parsed = parseAlsaStreamProcText(content)
+                        if (parsed.sampleRates.isNotEmpty() || parsed.bitResolutions.isNotEmpty()) {
+                            foundCardMatch = foundCardMatch || idMatch || nameMatch
+                            rates.addAll(parsed.sampleRates)
+                            bits.addAll(parsed.bitResolutions)
+                            if (parsed.maxChannels > maxChannels) maxChannels = parsed.maxChannels
+                        }
+                    }
+                }
+            }
+
+            if (rates.isEmpty() && bits.isEmpty()) {
+                null
+            } else {
+                AlsaPlaybackCapabilities(
+                    sampleRates = rates.sorted(),
+                    bitResolutions = bits.sorted(),
+                    maxChannels = maxChannels
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun parseUacDescriptors(manager: UsbManager, device: UsbDevice): UacCapabilityProbe {
         val rates = linkedSetOf<Int>()
         val bits = linkedSetOf<Int>()
         var maxChannels = 2
-        val acInterfaceId = (0 until device.interfaceCount)
-            .map { device.getInterface(it) }
+        var usedAlsa = false
+        val defaultAcInterfaceId = collectDeviceInterfaces(device)
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO && it.interfaceSubclass == 1 }
             ?.id ?: 0
 
@@ -932,56 +1312,72 @@ class UsbDacManager(private val context: Context) {
             null
         }
         try {
-            val raw = conn?.rawDescriptors ?: return UacCapabilityProbe(emptyList(), emptyList())
+            val raw = conn?.rawDescriptors ?: return readAlsaUsbPlaybackCapabilities(
+                device.vendorId,
+                device.productId,
+                device.productName
+            )?.let { alsa ->
+                UacCapabilityProbe(
+                    sampleRates = alsa.sampleRates,
+                    bitResolutions = alsa.bitResolutions,
+                    maxChannels = alsa.maxChannels,
+                    usedAlsaFallback = true
+                )
+            } ?: UacCapabilityProbe(emptyList(), emptyList())
+
             val parsedRaw = parseRawUacDescriptorBytes(raw)
             rates.addAll(parsedRaw.sampleRates)
             bits.addAll(parsedRaw.bitResolutions)
             maxChannels = parsedRaw.maxChannels
 
-            // Query UAC 2.0 hardware clock ranges via USB Host controlTransfer (GET_RANGE -> GET_CUR fallback)
+            // Query UAC 2.0 hardware clock ranges via USB Host controlTransfer (GET_RANGE -> ALSA -> GET_CUR fallback)
+            var gotUac2RangeRates = false
             if (parsedRaw.uac2ClockIds.isNotEmpty()) {
-                val rangeBuf = ByteArray(128)
                 val curBuf = ByteArray(4)
                 for (clockId in parsedRaw.uac2ClockIds) {
-                    val wIndex = (clockId shl 8) or (acInterfaceId and 0xFF)
-                    var gotClockRates = false
-                    val transferred = try {
-                        conn.controlTransfer(
-                            /* requestType = */ 0xA1, // Device-to-Host | Class | Interface
-                            /* request = */ 0x02,     // UAC2 RANGE
-                            /* value = */ 0x0100,     // CS_SAM_FREQ_CONTROL (0x01) << 8
-                            /* index = */ wIndex,
-                            rangeBuf,
-                            rangeBuf.size,
-                            300
-                        )
-                    } catch (_: Throwable) {
-                        -1
+                    val acIfId = parsedRaw.uac2ClockAcInterfaceMap[clockId] ?: defaultAcInterfaceId
+                    val wIndex = (clockId shl 8) or (acIfId and 0xFF)
+                    var rangeBuf = ByteArray(256)
+                    var transferred = tryTransferClockRange(conn, wIndex, rangeBuf)
+                    if (transferred < 0) {
+                        rangeBuf = ByteArray(64)
+                        transferred = tryTransferClockRange(conn, wIndex, rangeBuf)
                     }
-                    if (transferred >= 14) {
+                    if (transferred >= 2) {
                         val numSubRanges = (rangeBuf[0].toInt() and 0xFF) or
                             ((rangeBuf[1].toInt() and 0xFF) shl 8)
+                        val expectedBytes = 2 + numSubRanges * 12
+                        if (numSubRanges in 1..64 && expectedBytes > rangeBuf.size && transferred == rangeBuf.size) {
+                            val bigger = ByteArray(expectedBytes.coerceAtMost(1024))
+                            val biggerRead = tryTransferClockRange(conn, wIndex, bigger)
+                            if (biggerRead > transferred) {
+                                rangeBuf = bigger
+                                transferred = biggerRead
+                            }
+                        }
                         var pos = 2
-                        repeat(numSubRanges.coerceAtMost(10)) {
-                            if (pos + 11 < transferred) {
-                                val minHz = read32Le(rangeBuf, pos)
-                                val maxHz = read32Le(rangeBuf, pos + 4)
-                                val resHz = read32Le(rangeBuf, pos + 8)
-                                if (minHz in 8000..768000 && maxHz in minHz..768000) {
-                                    gotClockRates = true
-                                    if (minHz == maxHz || resHz == 0) {
-                                        rates.add(minHz)
-                                    } else {
-                                        STANDARD_AUDIOPHILE_RATES
-                                            .filter { it in minHz..maxHz }
-                                            .forEach { rates.add(it) }
-                                    }
+                        for (subIdx in 0 until numSubRanges) {
+                            if (pos + 11 >= transferred) break
+                            val minHz = read32Le(rangeBuf, pos)
+                            val maxHz = read32Le(rangeBuf, pos + 4)
+                            val resHz = read32Le(rangeBuf, pos + 8)
+                            if (minHz in 8000..768000 && maxHz in minHz..768000) {
+                                gotUac2RangeRates = true
+                                if (minHz == maxHz || resHz == 0) {
+                                    rates.add(minHz)
+                                    rates.add(maxHz)
+                                } else {
+                                    STANDARD_AUDIOPHILE_RATES
+                                        .filter { it in minHz..maxHz }
+                                        .forEach { rates.add(it) }
+                                    rates.add(minHz)
+                                    rates.add(maxHz)
                                 }
                             }
                             pos += 12
                         }
                     }
-                    if (!gotClockRates) {
+                    if (!gotUac2RangeRates) {
                         val curLen = try {
                             conn.controlTransfer(
                                 /* requestType = */ 0xA1,
@@ -990,7 +1386,7 @@ class UsbDacManager(private val context: Context) {
                                 /* index = */ wIndex,
                                 curBuf,
                                 curBuf.size,
-                                250
+                                500
                             )
                         } catch (_: Throwable) {
                             -1
@@ -1002,6 +1398,14 @@ class UsbDacManager(private val context: Context) {
                     }
                 }
             }
+
+            // Merge ALSA /proc/asound playback table whenever readable (captures full S16/S24/S32 & Rates when snd-usb-audio holds ep0 control)
+            readAlsaUsbPlaybackCapabilities(device.vendorId, device.productId, device.productName)?.let { alsa ->
+                usedAlsa = true
+                rates.addAll(alsa.sampleRates)
+                bits.addAll(alsa.bitResolutions)
+                if (alsa.maxChannels > maxChannels) maxChannels = alsa.maxChannels
+            }
         } catch (_: Throwable) {
         } finally {
             try {
@@ -1012,8 +1416,29 @@ class UsbDacManager(private val context: Context) {
         return UacCapabilityProbe(
             sampleRates = rates.sorted(),
             bitResolutions = bits.sorted(),
-            maxChannels = maxChannels
+            maxChannels = maxChannels,
+            usedAlsaFallback = usedAlsa
         )
+    }
+
+    private fun tryTransferClockRange(
+        conn: UsbDeviceConnection,
+        wIndex: Int,
+        buf: ByteArray
+    ): Int {
+        return try {
+            conn.controlTransfer(
+                /* requestType = */ 0xA1, // Device-to-Host | Class | Interface
+                /* request = */ 0x02,     // UAC2 RANGE
+                /* value = */ 0x0100,     // CS_SAM_FREQ_CONTROL (0x01) << 8
+                /* index = */ wIndex,
+                buf,
+                buf.size,
+                500
+            )
+        } catch (_: Throwable) {
+            -1
+        }
     }
 
     fun requestUsbPermission(deviceKey: String) {
@@ -1022,7 +1447,7 @@ class UsbDacManager(private val context: Context) {
             val device = manager.deviceList[deviceKey] ?: return
             if (manager.hasPermission(device)) {
                 _lastEventLog.value = "USB permission already granted for ${device.productName ?: deviceKey}"
-                refreshUsbHardwareDevicesAsync()
+                refreshAll()
                 return
             }
             val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
@@ -1205,41 +1630,74 @@ class UsbDacManager(private val context: Context) {
         }
     }
 
+    private fun encodingPriorityRank(encoding: Int, desiredEncoding: Int?): Int {
+        if (desiredEncoding != null && encoding == desiredEncoding) return 0
+        return when (encoding) {
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 1
+            AudioFormat.ENCODING_PCM_32BIT -> 2
+            AudioFormat.ENCODING_PCM_FLOAT -> 3
+            AudioFormat.ENCODING_PCM_16BIT -> 4
+            else -> 5
+        }
+    }
+
+    fun getActiveBitPerfectRateHz(): Int = activeBitPerfectRateHz
+
+    fun getActiveBitPerfectEncoding(): Int = activeBitPerfectEncoding
+
+    fun getActiveBitPerfectBitDepthBits(): Int {
+        return when (activeBitPerfectEncoding) {
+            AudioFormat.ENCODING_PCM_16BIT -> 16
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+            AudioFormat.ENCODING_PCM_32BIT -> 32
+            AudioFormat.ENCODING_PCM_FLOAT -> 33
+            else -> 0
+        }
+    }
+
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun pickBestBitPerfectAttributes(
         candidates: List<AudioMixerAttributes>,
         targetSampleRateHz: Int,
         desiredEncoding: Int?
     ): AudioMixerAttributes {
-        if (targetSampleRateHz > 0 && desiredEncoding != null) {
-            candidates.firstOrNull {
-                it.format.sampleRate == targetSampleRateHz && it.format.encoding == desiredEncoding
-            }?.let { return it }
-        }
         if (targetSampleRateHz > 0) {
-            // Prefer integer PCM formats matching ExoPlayer DefaultAudioSink PCM output
-            candidates.firstOrNull {
-                it.format.sampleRate == targetSampleRateHz &&
-                    it.format.encoding != AudioFormat.ENCODING_PCM_FLOAT
-            }?.let { return it }
-            candidates.firstOrNull { it.format.sampleRate == targetSampleRateHz }?.let { return it }
+            val exactRateMatches = candidates.filter { it.format.sampleRate == targetSampleRateHz }
+            exactRateMatches.minByOrNull { encodingPriorityRank(it.format.encoding, desiredEncoding) }
+                ?.let { return it }
 
             // Integer multiple of the clock family (e.g. 44.1k->88.2k/176.4k or 48k->96k/192k)
             val is441Family = targetSampleRateHz % 44100 == 0
             val familyCandidates = candidates.filter {
                 if (is441Family) it.format.sampleRate % 44100 == 0 else it.format.sampleRate % 48000 == 0
             }
-            familyCandidates
-                .filter { it.format.sampleRate >= targetSampleRateHz }
-                .minByOrNull { it.format.sampleRate }
-                ?.let { return it }
-            familyCandidates.maxByOrNull { it.format.sampleRate }?.let { return it }
+            val atOrAbove = familyCandidates.filter { it.format.sampleRate >= targetSampleRateHz }
+            val closestUpRate = atOrAbove.minOfOrNull { it.format.sampleRate }
+            if (closestUpRate != null) {
+                atOrAbove.filter { it.format.sampleRate == closestUpRate }
+                    .minByOrNull { encodingPriorityRank(it.format.encoding, desiredEncoding) }
+                    ?.let { return it }
+            }
+            val maxFamilyRate = familyCandidates.maxOfOrNull { it.format.sampleRate }
+            if (maxFamilyRate != null) {
+                familyCandidates.filter { it.format.sampleRate == maxFamilyRate }
+                    .minByOrNull { encodingPriorityRank(it.format.encoding, desiredEncoding) }
+                    ?.let { return it }
+            }
         }
         if (desiredEncoding != null) {
-            candidates.firstOrNull { it.format.encoding == desiredEncoding }?.let { return it }
+            candidates.filter { it.format.encoding == desiredEncoding }
+                .maxByOrNull { it.format.sampleRate }
+                ?.let { return it }
         }
-        return candidates.firstOrNull { it.format.sampleRate == 48000 || it.format.sampleRate == 44100 }
-            ?: candidates.first()
+        return candidates
+            .sortedWith(
+                compareBy<AudioMixerAttributes>(
+                    { if (it.format.sampleRate in listOf(96000, 192000, 88200, 176400, 48000, 44100)) 0 else 1 },
+                    { encodingPriorityRank(it.format.encoding, desiredEncoding) }
+                ).thenByDescending { it.format.sampleRate }
+            )
+            .first()
     }
 
     fun buildHardwareTelemetryScanSnapshot(customDeviceOverride: String? = null): HardwareScanSnapshot {
@@ -1353,6 +1811,11 @@ class UsbDacManager(private val context: Context) {
         } else {
             Triple(emptyList(), emptyList(), 2)
         }
+        val mixerCap = if (device != null) {
+            queryAllMixerAttributeCapabilities(device)
+        } else {
+            MixerOrDirectCapabilities()
+        }
         val activeEp = _outputEndpoints.value.firstOrNull {
             device != null && it.deviceId == device.id
         } ?: _outputEndpoints.value.firstOrNull { it.isSelected }
@@ -1364,12 +1827,22 @@ class UsbDacManager(private val context: Context) {
         val deviceRates = (
             device?.sampleRates?.filter { it > 0 }.orEmpty() +
                 profileRates +
+                mixerCap.allRates +
                 activeEp?.supportedSampleRates.orEmpty() +
                 uacRates
             ).distinct()
-        val bitPerfectRates = device?.let { queryBitPerfectRates(it) }.orEmpty()
+        val bitPerfectRates = mixerCap.bitPerfectRates
         if (deviceRates.contains(desired) || bitPerfectRates.contains(desired)) {
             return desired
+        }
+        if (deviceRates.isNotEmpty()) {
+            val is441Family = desired % 44100 == 0
+            val sameFamily = deviceRates.filter {
+                it <= desired && (if (is441Family) it % 44100 == 0 else it % 48000 == 0)
+            }
+            sameFamily.maxOrNull()?.let { return it }
+            deviceRates.filter { it <= desired }.maxOrNull()?.let { return it }
+            return deviceRates.maxOrNull() ?: 48000
         }
         if (isSafeAudioTrackProbeRate(desired) && (
                 canOpenAudioTrack(desired, AudioFormat.ENCODING_PCM_FLOAT) ||
@@ -1380,9 +1853,6 @@ class UsbDacManager(private val context: Context) {
         }
         val fallbackOrder = listOf(desired, 384000, 352800, 192000, 176400, 96000, 88200, 48000, 44100).distinct()
         for (rate in fallbackOrder) {
-            if (deviceRates.contains(rate) || bitPerfectRates.contains(rate)) {
-                return rate
-            }
             if (isSafeAudioTrackProbeRate(rate) && canOpenAudioTrack(rate, AudioFormat.ENCODING_PCM_16BIT)) {
                 return rate
             }
@@ -1390,39 +1860,82 @@ class UsbDacManager(private val context: Context) {
         return 48000
     }
 
+    private data class MixerOrDirectCapabilities(
+        val allRates: List<Int> = emptyList(),
+        val bitPerfectRates: List<Int> = emptyList(),
+        val encodings: List<Int> = emptyList(),
+        val maxChannels: Int = 2
+    )
+
+    private fun encodingSortOrder(label: String): Int = when {
+        label.startsWith("16") -> 0
+        label.startsWith("24") -> 1
+        label.startsWith("32-bit PCM") -> 2
+        label.startsWith("32-bit Float") -> 3
+        label.contains("DSD", ignoreCase = true) -> 4
+        else -> 5
+    }
+
     fun canOpenAudioTrack(sampleRateHz: Int, encoding: Int): Boolean {
+        val dev = runCatching { getSelectedAudioDeviceInfo() }.getOrNull()
+        val matchingUsbHw = if (dev != null) {
+            matchUsbHardwareForAudioDevice(dev, _usbHardwareDevices.value)
+        } else {
+            null
+        }
         if (!isSafeAudioTrackProbeRate(sampleRateHz)) {
-            if (sampleRateHz !in 8000..384000) return false
-            val dev = runCatching { getSelectedAudioDeviceInfo() }.getOrNull() ?: return false
+            if (sampleRateHz !in 8000..384000 || dev == null) return false
             val (profileRates, profileEncodings, _) = extractAudioProfileCapabilities(dev)
-            val uacRates = matchUsbHardwareForAudioDevice(dev, _usbHardwareDevices.value)?.uacDetectedSampleRates.orEmpty()
+            val mixerCap = queryAllMixerAttributeCapabilities(dev)
+            val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
+            val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().mapNotNull { bitsToAndroidEncoding(it) }
             val rateSupported = dev.sampleRates.contains(sampleRateHz) ||
                 profileRates.contains(sampleRateHz) ||
                 uacRates.contains(sampleRateHz) ||
-                queryBitPerfectRates(dev).contains(sampleRateHz)
+                mixerCap.allRates.contains(sampleRateHz)
             if (!rateSupported) return false
-            val encodings = (dev.encodings.toList() + profileEncodings).distinct()
+            val encodings = (dev.encodings.toList() + profileEncodings + mixerCap.encodings + uacEncodings).distinct()
             return encodings.isEmpty() || encodings.contains(encoding)
         }
-        return try {
-            val minBuf = AudioTrack.getMinBufferSize(
+        val minBufOk = try {
+            AudioTrack.getMinBufferSize(
                 sampleRateHz,
                 AudioFormat.CHANNEL_OUT_STEREO,
                 encoding
-            )
-            minBuf > 0
+            ) > 0
         } catch (_: Throwable) {
             false
         }
+        if (minBufOk) return true
+        // Fallback check against device mixer / profile / UAC descriptors
+        if (dev == null) return false
+        val (profileRates, profileEncodings, _) = extractAudioProfileCapabilities(dev)
+        val mixerCap = queryAllMixerAttributeCapabilities(dev)
+        val uacRates = matchingUsbHw?.uacDetectedSampleRates.orEmpty()
+        val uacEncodings = matchingUsbHw?.uacBitResolutions.orEmpty().mapNotNull { bitsToAndroidEncoding(it) }
+        val allRates = dev.sampleRates.toList() + profileRates + mixerCap.allRates + uacRates
+        val allEncodings = dev.encodings.toList() + profileEncodings + mixerCap.encodings + uacEncodings
+        return allRates.contains(sampleRateHz) && allEncodings.contains(encoding)
+    }
+
+    private fun bitsToAndroidEncoding(bits: Int): Int? = when (bits) {
+        16 -> AudioFormat.ENCODING_PCM_16BIT
+        24 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AudioFormat.ENCODING_PCM_24BIT_PACKED else null
+        32 -> AudioFormat.ENCODING_PCM_32BIT
+        33 -> AudioFormat.ENCODING_PCM_FLOAT
+        else -> null
     }
 
     private fun probeSupportedSampleRates(
         info: AudioDeviceInfo,
         precomputedBitPerfectRates: List<Int>? = null
     ): List<Int> {
-        val bpRates = precomputedBitPerfectRates ?: queryBitPerfectRates(info)
+        val mixerCap = queryAllMixerAttributeCapabilities(info)
+        val bpRates = precomputedBitPerfectRates ?: mixerCap.bitPerfectRates
         val (profileRates, _, _) = extractAudioProfileCapabilities(info)
-        val reported = (info.sampleRates.filter { it > 0 } + profileRates + bpRates).distinct().sorted()
+        val reported = (info.sampleRates.filter { it > 0 } + profileRates + mixerCap.allRates + bpRates)
+            .distinct()
+            .sorted()
         if (reported.isNotEmpty()) return reported
         return probedRatesCache.getOrPut(info.id) {
             STANDARD_AUDIOPHILE_RATES
@@ -1433,23 +1946,100 @@ class UsbDacManager(private val context: Context) {
     }
 
     private fun queryBitPerfectRates(info: AudioDeviceInfo): List<Int> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return emptyList()
-        if (!isUsbAudioDevice(info)) return emptyList()
-        val manager = audioManager ?: return emptyList()
+        return queryAllMixerAttributeCapabilities(info).bitPerfectRates
+    }
+
+    private fun queryAllMixerAttributeCapabilities(info: AudioDeviceInfo): MixerOrDirectCapabilities {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return MixerOrDirectCapabilities()
+        val manager = audioManager ?: return MixerOrDirectCapabilities()
         return try {
-            manager.getSupportedMixerAttributes(info)
-                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT }
-                .map { it.format.sampleRate }
-                .distinct()
-                .sorted()
+            val allAttrs = manager.getSupportedMixerAttributes(info)
+            val allRates = linkedSetOf<Int>()
+            val bpRates = linkedSetOf<Int>()
+            val encodings = linkedSetOf<Int>()
+            var maxCh = 2
+            for (attr in allAttrs) {
+                val fmt = attr.format
+                if (fmt.sampleRate > 0) {
+                    allRates.add(fmt.sampleRate)
+                    if (attr.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) {
+                        bpRates.add(fmt.sampleRate)
+                    }
+                }
+                if (fmt.encoding > 0) encodings.add(fmt.encoding)
+                val ch = fmt.channelCount
+                if (ch in 1..16 && ch > maxCh) maxCh = ch
+            }
+            MixerOrDirectCapabilities(
+                allRates = allRates.sorted(),
+                bitPerfectRates = bpRates.sorted(),
+                encodings = encodings.toList(),
+                maxChannels = maxCh
+            )
         } catch (_: Throwable) {
-            emptyList()
+            MixerOrDirectCapabilities()
+        }
+    }
+
+    private fun queryDirectPlaybackCapabilities(attrs: AudioAttributes): MixerOrDirectCapabilities {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return MixerOrDirectCapabilities()
+        val manager = audioManager ?: return MixerOrDirectCapabilities()
+        return try {
+            val rates = linkedSetOf<Int>()
+            val encodings = linkedSetOf<Int>()
+            var maxCh = 2
+
+            val directProfiles = runCatching { manager.getDirectProfilesForAttributes(attrs) }.getOrNull().orEmpty()
+            for (profile in directProfiles) {
+                val enc = profile.format
+                if (enc > 0) encodings.add(enc)
+                val profRates = profile.sampleRates.filter { it > 0 }
+                rates.addAll(profRates)
+                profile.channelMasks.forEach { mask ->
+                    val count = Integer.bitCount(mask)
+                    if (count in 1..16 && count > maxCh) maxCh = count
+                }
+            }
+
+            // Probe direct playback support for Hi-Res PCM encodings/rates via public Android 13+ AudioManager API
+            val pcmEncodings = listOf(
+                AudioFormat.ENCODING_PCM_16BIT,
+                AudioFormat.ENCODING_PCM_24BIT_PACKED,
+                AudioFormat.ENCODING_PCM_32BIT,
+                AudioFormat.ENCODING_PCM_FLOAT
+            )
+            for (rate in STANDARD_AUDIOPHILE_RATES) {
+                for (enc in pcmEncodings) {
+                    val fmt = runCatching {
+                        AudioFormat.Builder()
+                            .setSampleRate(rate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .setEncoding(enc)
+                            .build()
+                    }.getOrNull() ?: continue
+                    val support = runCatching {
+                        AudioManager.getDirectPlaybackSupport(fmt, attrs)
+                    }.getOrDefault(AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED)
+                    if (support != AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED) {
+                        rates.add(rate)
+                        encodings.add(enc)
+                    }
+                }
+            }
+
+            MixerOrDirectCapabilities(
+                allRates = rates.sorted(),
+                bitPerfectRates = emptyList(),
+                encodings = encodings.toList(),
+                maxChannels = maxCh
+            )
+        } catch (_: Throwable) {
+            MixerOrDirectCapabilities()
         }
     }
 
     private fun findBestAudioStreamingInterface(device: UsbDevice): UsbInterface? {
-        val audioStreaming = (0 until device.interfaceCount)
-            .map { device.getInterface(it) }
+        val audioStreaming = collectDeviceInterfaces(device)
             .filter { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO }
         return audioStreaming.firstOrNull { intf ->
             intf.interfaceSubclass == 2 && intf.endpointCount > 0

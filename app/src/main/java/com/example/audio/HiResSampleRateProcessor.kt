@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
@@ -226,8 +227,8 @@ class HiResSampleRateProcessor(
 
         val outEncoding = when (requestedBitDepthBits) {
             16 -> C.ENCODING_PCM_16BIT
-            24 -> C.ENCODING_PCM_24BIT
-            32 -> C.ENCODING_PCM_32BIT
+            24 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) C.ENCODING_PCM_24BIT else C.ENCODING_PCM_FLOAT
+            32 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) C.ENCODING_PCM_32BIT else C.ENCODING_PCM_FLOAT
             33 -> C.ENCODING_PCM_FLOAT
             else -> if (bitPerfectMode && outRate == inputAudioFormat.sampleRate) {
                 inputAudioFormat.encoding

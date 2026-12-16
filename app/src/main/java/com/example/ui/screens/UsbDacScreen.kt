@@ -167,8 +167,10 @@ fun UsbDacScreen(
 
         if (activeEndpoint != null) {
             item(key = "dac_matrix", contentType = "matrix") {
+                val hasUnpermittedUsb = remember(usbDevices) { usbDevices.any { !it.hasPermission } }
                 DacCapabilityMatrixCard(
                     endpoint = activeEndpoint,
+                    hasUnpermittedUsbDac = hasUnpermittedUsb,
                     onProbeAgain = onRefreshHardware
                 )
             }
@@ -656,6 +658,7 @@ private fun UsbBitDepthChips(
 @Composable
 private fun DacCapabilityMatrixCard(
     endpoint: AudioOutputEndpoint,
+    hasUnpermittedUsbDac: Boolean = false,
     onProbeAgain: () -> Unit
 ) {
     val ui = LocalUiCustomization.current
@@ -696,6 +699,14 @@ private fun DacCapabilityMatrixCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (hasUnpermittedUsbDac && endpoint.category == OutputEndpointCategory.USB_DAC) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Grant USB Host permission below to inspect full UAC hardware clock & 24/32-bit descriptors.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberGold
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -842,11 +853,25 @@ private fun UsbHostHardwareCard(
                 )
             }
 
-            if (device.uacDetectedSampleRates.isNotEmpty()) {
-                val uacSummary = remember(device.deviceKey, device.uacDetectedSampleRates) {
-                    val maxUac = device.uacDetectedSampleRates.maxOrNull() ?: 48000
-                    val joined = device.uacDetectedSampleRates.joinToString(", ") { formatKhz(it) }
-                    "UAC Descriptor Detected: up to ${formatKhz(maxUac)} ($joined)"
+            if (device.uacDetectedSampleRates.isNotEmpty() || device.uacBitResolutions.isNotEmpty()) {
+                val uacSummary = remember(
+                    device.deviceKey,
+                    device.uacDetectedSampleRates,
+                    device.uacBitResolutions
+                ) {
+                    val ratesPart = if (device.uacDetectedSampleRates.isNotEmpty()) {
+                        val maxUac = device.uacDetectedSampleRates.maxOrNull() ?: 48000
+                        val joined = device.uacDetectedSampleRates.joinToString(", ") { formatKhz(it) }
+                        "up to ${formatKhz(maxUac)} ($joined)"
+                    } else {
+                        "clock range queried via HAL"
+                    }
+                    val bitsPart = if (device.uacBitResolutions.isNotEmpty()) {
+                        " • " + device.uacBitResolutions.joinToString(", ") { "${it}-bit" }
+                    } else {
+                        ""
+                    }
+                    "UAC Descriptor Detected: $ratesPart$bitsPart"
                 }
                 Text(
                     text = uacSummary,

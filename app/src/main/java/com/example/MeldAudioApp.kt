@@ -210,7 +210,7 @@ class MeldAudioApp : Application(), ImageLoaderFactory {
         runCatching {
             val svc = usbDetectionService
             if (svc != null) {
-                svc.scanConnectedUsbAudioDevices(autoRequestPermission = true)
+                svc.scanConnectedUsbAudioDevices(autoRequestPermission = true, forcePrompt = true)
             } else {
                 usbDacManager.scanAndRequestUsbPermissions()
                 bindUsbAudioDetectionService()

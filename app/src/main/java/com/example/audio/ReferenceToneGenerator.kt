@@ -97,45 +97,52 @@ class ReferenceToneGenerator(private val usbDacManager: UsbDacManager) {
                 var encoding = AudioFormat.ENCODING_PCM_16BIT
 
                 for (tryRate in candidateRates) {
-                    val tryEncoding = pickBestEncoding(tryRate, reqBits)
-                    if (useBitPerfect) {
+                    val bpLocked = if (useBitPerfect) {
                         usbDacManager.configureBitPerfectMixer(true, tryRate, reqBits)
+                    } else {
+                        false
                     }
+                    val bpEncoding = if (bpLocked) usbDacManager.getActiveBitPerfectEncoding() else 0
+                    val encodingsToTry = candidateEncodings(tryRate, reqBits, bpEncoding)
                     val probeRate = tryRate.coerceAtMost(192000)
-                    val rawMin = AudioTrack.getMinBufferSize(
-                        probeRate,
-                        AudioFormat.CHANNEL_OUT_STEREO,
-                        tryEncoding
-                    )
-                    val scaledMin = if (rawMin > 0 && tryRate > probeRate) {
-                        (rawMin * (tryRate / probeRate.toDouble())).toInt()
-                    } else {
-                        rawMin
-                    }
-                    val minBytes = (if (scaledMin > 0) scaledMin else 8192).coerceAtLeast(4096)
 
-                    val built = runCatching {
-                        val format = AudioFormat.Builder()
-                            .setSampleRate(tryRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                            .setEncoding(tryEncoding)
-                            .build()
-                        AudioTrack.Builder()
-                            .setAudioAttributes(attrs)
-                            .setAudioFormat(format)
-                            .setBufferSizeInBytes((minBytes * 2).coerceAtLeast(8192))
-                            .setTransferMode(AudioTrack.MODE_STREAM)
-                            .build()
-                    }.getOrNull()
+                    for (tryEncoding in encodingsToTry) {
+                        val rawMin = AudioTrack.getMinBufferSize(
+                            probeRate,
+                            AudioFormat.CHANNEL_OUT_STEREO,
+                            tryEncoding
+                        )
+                        val scaledMin = if (rawMin > 0 && tryRate > probeRate) {
+                            (rawMin * (tryRate / probeRate.toDouble())).toInt()
+                        } else {
+                            rawMin
+                        }
+                        val minBytes = (if (scaledMin > 0) scaledMin else 8192).coerceAtLeast(4096)
 
-                    if (built != null && built.state == AudioTrack.STATE_INITIALIZED) {
-                        track = built
-                        actualRate = tryRate
-                        encoding = tryEncoding
-                        break
-                    } else {
-                        runCatching { built?.release() }
+                        val built = runCatching {
+                            val format = AudioFormat.Builder()
+                                .setSampleRate(tryRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                                .setEncoding(tryEncoding)
+                                .build()
+                            AudioTrack.Builder()
+                                .setAudioAttributes(attrs)
+                                .setAudioFormat(format)
+                                .setBufferSizeInBytes((minBytes * 2).coerceAtLeast(8192))
+                                .setTransferMode(AudioTrack.MODE_STREAM)
+                                .build()
+                        }.getOrNull()
+
+                        if (built != null && built.state == AudioTrack.STATE_INITIALIZED) {
+                            track = built
+                            actualRate = tryRate
+                            encoding = tryEncoding
+                            break
+                        } else {
+                            runCatching { built?.release() }
+                        }
                     }
+                    if (track != null) break
                 }
 
                 val activeTrack = track
@@ -308,11 +315,16 @@ class ReferenceToneGenerator(private val usbDacManager: UsbDacManager) {
         )
     }
 
-    private fun pickBestEncoding(rateHz: Int, reqBits: Int): Int {
-        val candidates = when (reqBits) {
+    private fun candidateEncodings(
+        rateHz: Int,
+        reqBits: Int,
+        bitPerfectEncoding: Int = 0
+    ): List<Int> {
+        val base = when (reqBits) {
             24 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 listOf(
                     AudioFormat.ENCODING_PCM_24BIT_PACKED,
+                    AudioFormat.ENCODING_PCM_32BIT,
                     AudioFormat.ENCODING_PCM_FLOAT,
                     AudioFormat.ENCODING_PCM_16BIT
                 )
@@ -322,6 +334,7 @@ class ReferenceToneGenerator(private val usbDacManager: UsbDacManager) {
             32 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 listOf(
                     AudioFormat.ENCODING_PCM_32BIT,
+                    AudioFormat.ENCODING_PCM_24BIT_PACKED,
                     AudioFormat.ENCODING_PCM_FLOAT,
                     AudioFormat.ENCODING_PCM_16BIT
                 )
@@ -331,10 +344,13 @@ class ReferenceToneGenerator(private val usbDacManager: UsbDacManager) {
             33 -> listOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)
             else -> listOf(AudioFormat.ENCODING_PCM_16BIT)
         }
-        for (enc in candidates) {
-            if (usbDacManager.canOpenAudioTrack(rateHz, enc)) return enc
+        val prioritized = if (bitPerfectEncoding > 0) {
+            (listOf(bitPerfectEncoding) + base).distinct()
+        } else {
+            base
         }
-        return AudioFormat.ENCODING_PCM_16BIT
+        val openable = prioritized.filter { usbDacManager.canOpenAudioTrack(rateHz, it) }
+        return (openable + prioritized).distinct()
     }
 
     private fun formatRate(rateHz: Int): String {

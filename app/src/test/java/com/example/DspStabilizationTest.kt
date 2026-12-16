@@ -351,5 +351,79 @@ class DspStabilizationTest {
         assertEquals(1.0f, com.example.ui.theme.TextSecondaryDark.green, 0.001f)
         assertEquals(1.0f, com.example.ui.theme.TextSecondaryDark.blue, 0.001f)
     }
+
+    @Test
+    fun `usbDacManager isolates UAC playback OUT endpoints from Mic IN and parses ALSA stream0`() {
+        // Composite UAC1 descriptor with:
+        // - Interface 0 (Audio Control) containing INPUT_TERMINAL (subType=0x02, bNrChannels/garbage bytes) that must NOT be read as FORMAT_TYPE
+        // - Interface 1 Alt 1 (Audio Streaming OUT @ 0x01): 24-bit @ 48kHz & 96kHz
+        // - Interface 2 Alt 1 (Audio Streaming Mic IN @ 0x82): 16-bit @ 16kHz & 48kHz
+        val compositeRaw = byteArrayOf(
+            // Standard Interface 0: Audio Control (class=1, sub=1)
+            0x09, 0x04, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00,
+            // CS_INTERFACE INPUT_TERMINAL (len=12, type=0x24, subType=0x02, termId=1, wTermType=0x0101)
+            0x0C, 0x24, 0x02, 0x01, 0x01, 0x01, 0x00, 0x02, 0x03, 0x00, 0x00, 0x00,
+            // UAC2 Clock Source (len=8, type=0x24, subType=0x0A, bClockID=0x10) on AC Interface 0
+            0x08, 0x24, 0x0A, 0x10, 0x03, 0x07, 0x00, 0x00,
+
+            // Standard Interface 1 Alt 1: Audio Streaming (class=1, sub=2) - Playback OUT
+            0x09, 0x04, 0x01, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00,
+            // UAC1 Type I Format (2ch, 3-byte subslot, 24-bit, 2 rates: 48000=0x00BB80, 96000=0x017700)
+            0x0E, 0x24, 0x02, 0x01, 0x02, 0x03, 0x18, 0x02,
+            0x80.toByte(), 0xBB.toByte(), 0x00,
+            0x00, 0x77, 0x01,
+            // Standard Endpoint OUT (0x01)
+            0x07, 0x05, 0x01, 0x09, 0x40, 0x02, 0x01,
+
+            // Standard Interface 2 Alt 1: Audio Streaming (class=1, sub=2) - Mic IN only
+            0x09, 0x04, 0x02, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00,
+            // UAC1 Type I Format (1ch, 2-byte subslot, 16-bit, 16000 Hz = 0x003E80)
+            0x0B, 0x24, 0x02, 0x01, 0x01, 0x02, 0x10, 0x01,
+            0x80.toByte(), 0x3E, 0x00,
+            // Standard Endpoint IN (0x82)
+            0x07, 0x05, 0x82.toByte(), 0x05, 0x64, 0x00, 0x01
+        )
+        val probe = UsbDacManager.parseRawUacDescriptorBytes(compositeRaw)
+        assertEquals(listOf(48000, 96000), probe.sampleRates)
+        assertEquals(listOf(24), probe.bitResolutions)
+        assertFalse(16000 in probe.sampleRates)
+        assertEquals(0, probe.uac2ClockAcInterfaceMap[0x10])
+
+        val alsaText = """
+            Portronics iKonnect C Pro at usb-xhci-hcd.0.auto-1, full speed : USB Audio
+
+            Playback:
+              Status: Stop
+              Interface 1
+                Altset 1
+                Format: S16_LE
+                Channels: 2
+                Endpoint: 0x01 (1 OUT) (ASYNC)
+                Rates: 44100, 48000
+              Interface 1
+                Altset 2
+                Format: S24_3LE
+                Channels: 2
+                Endpoint: 0x01 (1 OUT) (ASYNC)
+                Rates: 44100, 48000, 88200, 96000
+
+            Capture:
+              Status: Stop
+              Interface 2
+                Altset 1
+                Format: S16_LE
+                Channels: 1
+                Rates: 8000, 16000, 48000
+        """.trimIndent()
+        val alsaCap = UsbDacManager.parseAlsaStreamProcText(alsaText)
+        assertEquals(listOf(44100, 48000, 88200, 96000), alsaCap.sampleRates)
+        assertEquals(listOf(16, 24), alsaCap.bitResolutions)
+        assertFalse(8000 in alsaCap.sampleRates)
+
+        assertEquals(
+            "Portronics iKonnect C Pro",
+            UsbDacManager.mergeEndpointProductName("USB-C headset", "Portronics iKonnect C Pro")
+        )
+    }
 }
 

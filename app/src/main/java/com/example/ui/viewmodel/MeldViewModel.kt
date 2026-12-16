@@ -580,7 +580,12 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             dac.targetSampleRate.hz > 0 -> {
-                dac.targetSampleRate.hz.coerceIn(48000, 384000)
+                val hwCap = if (dac.bitPerfectMode && activeEndpoint != null && activeEndpoint.maxSupportedSampleRateHz > 0) {
+                    activeEndpoint.maxSupportedSampleRateHz
+                } else {
+                    384000
+                }
+                dac.targetSampleRate.hz.coerceIn(48000, hwCap.coerceAtLeast(48000))
             }
             else -> sourceRate
         }
@@ -589,7 +594,7 @@ class MeldViewModel(application: Application) : AndroidViewModel(application) {
                 33 -> "32-bit Float"
                 else -> "${hiResOut.outputBitDepthBits}-bit PCM"
             }
-            dac.bitPerfectMode -> "$sourceBits-bit Native"
+            dac.bitPerfectMode && dac.targetBitDepth.bits == 0 -> "$sourceBits-bit Native"
             else -> dac.targetBitDepth.label
         }
 

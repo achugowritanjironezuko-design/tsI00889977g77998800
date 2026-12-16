@@ -93,7 +93,10 @@ class MeldPlaybackService : MediaSessionService() {
     private var hasConfiguredDspParams: Boolean = false
     private var lastRequestedRateOptionHz: Int = -1
     private var lastRequestedBitDepthOption: Int = -1
+    private var lastEffectiveDspRateOptionHz: Int = -1
+    private var lastEffectiveDspBitDepthOption: Int = -1
     private var lastRequestedBitPerfect: Boolean = false
+    private var lastKnownHwMaxRateHz: Int = 48000
     @Volatile
     private var runtimeRateCapHz: Int = 384000
 
@@ -518,6 +521,12 @@ class MeldPlaybackService : MediaSessionService() {
             val bitPerfectActive = dac.bitPerfectMode
             val liveFmt = app.liveDecodedFormat.value
             val hwMaxRate = app.usbDacManager.getMaxHardwareSampleRateHz()
+            if (hwMaxRate > lastKnownHwMaxRateHz) {
+                // Hardware capability upgraded (e.g., USB Host UAC probe unlocked 96k/192k)
+                runtimeRateCapHz = 384000
+            }
+            lastKnownHwMaxRateHz = hwMaxRate
+
             val dspMaxCap = if (bitPerfectActive) {
                 hwMaxRate.coerceAtMost(runtimeRateCapHz)
             } else {
@@ -536,53 +545,7 @@ class MeldPlaybackService : MediaSessionService() {
                 liveFmt.bitDepth
             }
 
-            hiResProcessor?.updateParameters(
-                targetSampleRateHz = dac.targetSampleRate.hz,
-                targetBitDepthBits = dac.targetBitDepth.bits,
-                bitPerfectMode = bitPerfectActive,
-                maxHardwareRateHz = dspMaxCap
-            )
-
-            // Re-configure AudioSink format immediately when user changes 48-384 kHz / Bit-Depth / Bit-Perfect mid-playback
-            val userDspSettingChanged = hasConfiguredDspParams && (
-                lastRequestedRateOptionHz != dac.targetSampleRate.hz ||
-                    lastRequestedBitDepthOption != dac.targetBitDepth.bits ||
-                    lastRequestedBitPerfect != bitPerfectActive
-                )
-            if (lastRequestedRateOptionHz != dac.targetSampleRate.hz) {
-                // User intentionally picked a new rate: lift temporary fallback cap to retry cleanly
-                runtimeRateCapHz = 384000
-                hiResProcessor?.updateParameters(
-                    targetSampleRateHz = dac.targetSampleRate.hz,
-                    targetBitDepthBits = dac.targetBitDepth.bits,
-                    bitPerfectMode = bitPerfectActive,
-                    maxHardwareRateHz = if (bitPerfectActive) {
-                        hwMaxRate
-                    } else {
-                        maxOf(hwMaxRate, dac.targetSampleRate.hz.takeIf { it > 0 } ?: hwMaxRate)
-                    }
-                )
-            }
-            lastRequestedRateOptionHz = dac.targetSampleRate.hz
-            lastRequestedBitDepthOption = dac.targetBitDepth.bits
-            lastRequestedBitPerfect = bitPerfectActive
-            hasConfiguredDspParams = true
-
-            if (userDspSettingChanged &&
-                player.mediaItemCount > 0 &&
-                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
-            ) {
-                val resumePos = player.currentPosition.coerceAtLeast(0L)
-                val curIdx = player.currentMediaItemIndex
-                val wasPlayWhenReady = player.playWhenReady
-                if (curIdx in 0 until player.mediaItemCount) {
-                    player.stop()
-                    player.seekTo(curIdx, resumePos)
-                    player.prepare()
-                    player.playWhenReady = wasPlayWhenReady
-                }
-            }
-
+            // Lock Bit-Perfect mixer FIRST so we know exact HAL-locked sample rate & PCM bit depth
             val currentUsbDeviceId = app.usbDacManager.getSelectedAudioDeviceInfo()?.id
             if (bitPerfectActive) {
                 if (player.playbackParameters != PlaybackParameters.DEFAULT) {
@@ -612,6 +575,77 @@ class MeldPlaybackService : MediaSessionService() {
                 lastBitPerfectDeviceId = null
                 lastTargetSampleRateHz = null
                 lastTargetBitDepthBits = null
+            }
+
+            val bpRate = if (bitPerfectActive) app.usbDacManager.getActiveBitPerfectRateHz() else 0
+            val bpBits = if (bitPerfectActive) app.usbDacManager.getActiveBitPerfectBitDepthBits() else 0
+            val selectedEndpoint = app.usbDacManager.outputEndpoints.value.firstOrNull { it.isSelected }
+
+            // Per Android AudioMixerAttributes spec: AudioTrack must match locked Bit-Perfect rate & encoding
+            val effectiveTargetRateOption = if (dac.targetSampleRate.hz > 0) {
+                dac.targetSampleRate.hz
+            } else if (bitPerfectActive && bpRate > 0 && liveFmt.sampleRateHz > 0 &&
+                bpRate != liveFmt.sampleRateHz &&
+                selectedEndpoint?.bitPerfectMixerRates?.contains(liveFmt.sampleRateHz) != true
+            ) {
+                bpRate
+            } else {
+                dac.targetSampleRate.hz
+            }
+
+            val effectiveBitDepthOption = if (dac.targetBitDepth.bits > 0) {
+                dac.targetBitDepth.bits
+            } else if (bitPerfectActive && bpBits > 0) {
+                bpBits
+            } else {
+                dac.targetBitDepth.bits
+            }
+
+            if (lastRequestedRateOptionHz != dac.targetSampleRate.hz) {
+                // User intentionally picked a new rate: lift temporary fallback cap to retry cleanly
+                runtimeRateCapHz = 384000
+            }
+            val effectiveMaxCap = if (lastRequestedRateOptionHz != dac.targetSampleRate.hz) {
+                if (bitPerfectActive) hwMaxRate else maxOf(hwMaxRate, dac.targetSampleRate.hz.takeIf { it > 0 } ?: hwMaxRate)
+            } else {
+                dspMaxCap
+            }
+
+            hiResProcessor?.updateParameters(
+                targetSampleRateHz = effectiveTargetRateOption,
+                targetBitDepthBits = effectiveBitDepthOption,
+                bitPerfectMode = bitPerfectActive,
+                maxHardwareRateHz = effectiveMaxCap
+            )
+
+            // Re-configure AudioSink format immediately when rate, bit depth, or bit-perfect alignment changes mid-playback
+            val userDspSettingChanged = hasConfiguredDspParams && (
+                lastRequestedRateOptionHz != dac.targetSampleRate.hz ||
+                    lastRequestedBitDepthOption != dac.targetBitDepth.bits ||
+                    lastEffectiveDspRateOptionHz != effectiveTargetRateOption ||
+                    lastEffectiveDspBitDepthOption != effectiveBitDepthOption ||
+                    lastRequestedBitPerfect != bitPerfectActive
+                )
+            lastRequestedRateOptionHz = dac.targetSampleRate.hz
+            lastRequestedBitDepthOption = dac.targetBitDepth.bits
+            lastEffectiveDspRateOptionHz = effectiveTargetRateOption
+            lastEffectiveDspBitDepthOption = effectiveBitDepthOption
+            lastRequestedBitPerfect = bitPerfectActive
+            hasConfiguredDspParams = true
+
+            if (userDspSettingChanged &&
+                player.mediaItemCount > 0 &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+            ) {
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                val curIdx = player.currentMediaItemIndex
+                val wasPlayWhenReady = player.playWhenReady
+                if (curIdx in 0 until player.mediaItemCount) {
+                    player.stop()
+                    player.seekTo(curIdx, resumePos)
+                    player.prepare()
+                    player.playWhenReady = wasPlayWhenReady
+                }
             }
         } catch (_: Throwable) {
         }
