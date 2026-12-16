@@ -1,4 +1,9 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
 
 plugins {
   alias(libs.plugins.android.application)
@@ -148,3 +153,30 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+abstract class CopyApkTask : DefaultTask() {
+  @get:InputFile
+  abstract val sourceApk: RegularFileProperty
+
+  @get:OutputFile
+  abstract val targetApk: RegularFileProperty
+
+  @TaskAction
+  fun copyApk() {
+    val src = sourceApk.get().asFile
+    val dst = targetApk.get().asFile
+    dst.parentFile?.mkdirs()
+    src.copyTo(dst, overwrite = true)
+  }
+}
+
+val copyDebugApkToRoot by tasks.registering(CopyApkTask::class) {
+  sourceApk.set(layout.buildDirectory.file("outputs/apk/debug/app-debug.apk"))
+  targetApk.set(rootProject.layout.projectDirectory.file("app-debug.apk"))
+  mustRunAfter("packageDebug", "createDebugApkListingFileRedirect")
+}
+
+tasks.matching { it.name == "packageDebug" || it.name == "assembleDebug" }.configureEach {
+  finalizedBy(copyDebugApkToRoot)
+}
+
